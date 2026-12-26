@@ -51,7 +51,7 @@ const LOOSE_SNOW = 5;
 /** Пауза между попытками добыть лёд. */
 const ITEM_COOLDOWN = 9;
 
-const SPAWN = { x: 4, z: 12 };
+const SPAWN = { x: 1, z: 3.4 };
 
 /** Ввод бота: тот же интерфейс, что у игрока (isDown / wasPressed). */
 class BotInput {
@@ -128,6 +128,8 @@ export class SnowBot {
     this.detourT = 0;
     this.scoopPose = false;
     this.time = 0;
+    /** Сколько ещё секунд бот стоит и машет, не начиная бой. */
+    this.greetT = 0;
     /** Что бот делает — подпись для HUD. */
     this.activity = 'осматривается';
 
@@ -141,6 +143,17 @@ export class SnowBot {
 
     this._build(options.shadow);
     this._placeAtSpawn();
+  }
+
+  /** Поздороваться: постоять перед игроком, помахать и только потом играть. */
+  greet(seconds = 3.4) {
+    this.greetT = Math.max(0, seconds);
+    this.goal = null;
+    this.scoopPose = false;
+    this.charge = 0;
+    this.windup = 0;
+    this.activity = 'машет тебе';
+    this.input.reset();
   }
 
   /** Встать на точку возрождения и не застрять в кустах. */
@@ -404,6 +417,7 @@ export class SnowBot {
 
   _die() {
     this.stats.deaths++;
+    this.greetT = 0;
     this.respawnT = BOT_RESPAWN;
     this.deadT = 0;
     this.goal = null;
@@ -476,6 +490,29 @@ export class SnowBot {
 
     this.itemCooldown = Math.max(0, this.itemCooldown - dt);
     this._targetPos = target && target.position ? target.position : null;
+
+    // Первые секунды после старта — просто стоит и машет: дай себя найти.
+    if (this.greetT > 0) {
+      this.greetT = Math.max(0, this.greetT - dt);
+      this.activity = 'машет тебе';
+      this.input.set('KeyW', false);
+      this.input.set('ShiftLeft', false);
+      this.input.set('KeyA', false);
+      this.input.set('KeyD', false);
+      this.input.set('KeyS', false);
+      if (this._targetPos) {
+        this.yawGoal = Math.atan2(
+          this._targetPos.x - this.controller.position.x,
+          this._targetPos.z - this.controller.position.z,
+        );
+      }
+      this.controller.load = 0;
+      this.controller.actionSlow = 1;
+      this.yaw = dampAngle(this.yaw, this.yawGoal, 6, dt);
+      this.controller.update(dt, this.input, this.yaw, this.world);
+      this._animate(dt);
+      return;
+    }
 
     this._think(dt, target);
 
@@ -927,7 +964,8 @@ export class SnowBot {
       const wind = this.inventory.hasBall ? clamp(this.windup, 0, 1) : 0;
       const snap = this.throwAnimT > 0 ? Math.sin((1 - this.throwAnimT / 0.3) * Math.PI) : 0;
       const armRTarget = -wind * 1.5 + snap * 1.2 - swing * 0.6;
-      const armLTarget = swing * 0.6 - (this.scoopPose ? 0.95 : 0);
+      const wave = this.greetT > 0 ? -2.35 + Math.sin(this.time * 7.5) * 0.32 : 0;
+      const armLTarget = swing * 0.6 - (this.scoopPose ? 0.95 : 0) + wave;
       this.armR.rotation.x = damp(this.armR.rotation.x, armRTarget, 14, dt);
       this.armL.rotation.x = damp(this.armL.rotation.x, armLTarget, 12, dt);
 
@@ -985,6 +1023,7 @@ export class SnowBot {
     this.respawnT = 0;
     this.deadT = 0;
     this.fallT = 0;
+    this.greetT = 0;
     this.yaw = Math.PI;
     this.yawGoal = this.yaw;
     this.input.reset();

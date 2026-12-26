@@ -843,7 +843,7 @@ const bot = new SnowBot(scene, {
   snowballs,
   fx,
   sfx,
-  spawn: { x: 4, z: 12 },
+  spawn: { x: 1, z: 3.4 },
 });
 
 check('bot is built from meshes', bot.meshes.length > 10, `${bot.meshes.length} meshes`);
@@ -852,13 +852,45 @@ check('bot is built from meshes', bot.meshes.length > 10, `${bot.meshes.length} 
   const dz = bot.position.z;
   const distance = Math.hypot(dx, dz);
   const angle = Math.abs(Math.atan2(dx, dz));
-  check('bot stands next to the player, not in the woods',
-    distance > 8 && distance < 26, `${distance.toFixed(1)} м от старта`);
-  check('bot spawns in the starting view', angle < 0.5,
+  check('bot stands right in front of the player',
+    distance > 2 && distance < 6, `${distance.toFixed(1)} м от старта`);
+  check('bot spawns dead centre of the starting view', angle < 0.4,
     `${((angle * 180) / Math.PI).toFixed(0)}° вправо от взгляда`);
   check('bot has a beacon above its hat',
     Boolean(bot.beacon) && bot.beacon.isEnabled() && bot.beacon.position.y > 2,
     `маячок на ${bot.beacon?.position.y} м`);
+}
+
+// Приветствие: постоять перед игроком и помахать, а не убежать сразу.
+{
+  const moonBot = new SnowBot(scene, {
+    supplies,
+    world,
+    snowballs,
+    fx,
+    sfx,
+    spawn: { x: 1, z: 3.4 },
+  });
+  moonBot.greet(3.4);
+  check('greeting bot stops to wave', moonBot.greetT > 3 && moonBot.activity.includes('машет'));
+  const startX = moonBot.position.x;
+  const startZ = moonBot.position.z;
+  const waveTarget = {
+    position: new Vector3(0, terrainHeight(0, 0), 0),
+    velocity: new Vector3(),
+    alive: true,
+  };
+  for (let i = 0; i < 60 * 3; i++) moonBot.update(1 / 60, waveTarget);
+  check('greeting bot stays put', Math.hypot(moonBot.position.x - startX, moonBot.position.z - startZ) < 0.8,
+    `сдвинулся на ${Math.hypot(moonBot.position.x - startX, moonBot.position.z - startZ).toFixed(2)} м`);
+  check('greeting bot looks at the player', Math.abs(moonBot.yaw - Math.PI) < 0.5,
+    moonBot.yaw.toFixed(2));
+  check('greeting bot waves with its left arm', moonBot.armL.rotation.x < -1.2,
+    moonBot.armL.rotation.x.toFixed(2));
+  for (let i = 0; i < 60 * 2; i++) moonBot.update(1 / 60, waveTarget);
+  check('after the greeting the bot goes to work', moonBot.greetT === 0
+    && (moonBot.goal !== null || moonBot.scoopPose || moonBot.activity !== 'машет тебе'),
+    moonBot.activity);
 }
 check('bot starts alive with full health', bot.alive && bot.health.hp === BOT_MAX_HP);
 {
@@ -889,34 +921,50 @@ check('bot packs a snowball by itself', botSawBall && bot.stats.packs > 0,
   `${bot.stats.packs} снежков`);
 check('bot winds up before throwing', botSawWindup);
 check('bot throws snowballs', bot.stats.throws > 0, `${bot.stats.throws} бросков`);
-check('bot kicks ice slabs', bot.stats.kicks > 0, `${bot.stats.kicks} пинков`);
-check('bot picks up an ice shard', bot.stats.iceTaken > 0,
-  `осколков: ${bot.stats.iceTaken}`);
 check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.position.z - 14) > 0.5,
   `сдвинулся на ${Math.hypot(bot.position.x - 4, bot.position.z - 14).toFixed(1)} м`);
 
-// Пинок бота реально ломает глыбу.
+// Лёд по полной программе: сам находит глыбу, пинает, забирает осколок,
+// лепит ледяной снежок — ровно то же, что делает игрок.
 {
   supplies.reset();
+  snowballs.reset();
   const slab = supplies.slabs.find((s) => s.alive);
   const hpBefore = slab.hp;
-  bot.controller.spawn(slab.x - 1.5, slab.z);
+  bot.health.revive();
+  bot.inventory.reset();
+  bot.stats.kicks = 0;
+  bot.stats.iceTaken = 0;
   bot.itemCooldown = 0;
-  bot.goal = { type: 'kick', slab };
-  bot.goalTime = 0;
-  bot.kickCd = 0;
+  bot.goal = null;
+  bot.greetT = 0;
+  bot.controller.spawn(slab.x + 5, slab.z);
+  // Игрок стоит рядом — иначе бот сначала пойдёт догонять его через всю карту.
+  const slabTarget = {
+    position: new Vector3(slab.x + 9, terrainHeight(slab.x + 9, slab.z), slab.z),
+    velocity: new Vector3(),
+    alive: true,
+  };
+
   let wasBroken = false;
-  for (let i = 0; i < 60 * 6; i++) {
-    bot.update(1 / 60, botTarget);
-    if (!slab.alive) {
-      wasBroken = true;
+  let pickedShard = false;
+  let iceBall = null;
+  for (let i = 0; i < 60 * 35; i++) {
+    bot.update(1 / 60, slabTarget);
+    if (!slab.alive) wasBroken = true;
+    if (bot.stats.iceTaken > 0) pickedShard = true;
+    if (bot.inventory.ball && bot.inventory.ball.kind === 'ice') {
+      iceBall = bot.inventory.ball;
       break;
     }
   }
-  check('bot kick damages the slab', slab.hp < hpBefore || wasBroken,
-    `HP ${hpBefore} → ${slab.hp}`);
-  check('three kicks break the slab', wasBroken, `осталось ${slab.hp} HP`);
-  check('broken slab leaves a shard for the bot', supplies.shards.some((s) => s.state === 'ready'));
+  check('bot walks to a slab and kicks it', bot.stats.kicks > 0, `${bot.stats.kicks} пинков`);
+  check('three kicks break the slab', wasBroken, `HP ${hpBefore} → ${slab.hp}`);
+  check('broken slab leaves a shard for the bot', supplies.shards.some((s) => s.state === 'ready')
+    || pickedShard);
+  check('bot picks up the ice shard itself', pickedShard, `осколков: ${bot.stats.iceTaken}`);
+  check('bot crafts an ice snowball itself', Boolean(iceBall),
+    iceBall ? `плотность ${iceBall.pack.toFixed(2)}` : 'не успел');
 }
 
 // Снежки бьют бота, он рассыпается и возрождается.
@@ -943,7 +991,7 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
     bot.inventory.snow === 0 && !bot.inventory.hasBall && !bot.inventory.item,
     `снега ${bot.inventory.snow.toFixed(0)}`);
   check('respawn returns the bot to its spawn point',
-    Math.hypot(bot.position.x - 4, bot.position.z - 12) < 1.5,
+    Math.hypot(bot.position.x - 1, bot.position.z - 3.4) < 1.5,
     `${bot.position.x.toFixed(1)}, ${bot.position.z.toFixed(1)}`);
 }
 

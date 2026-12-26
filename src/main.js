@@ -153,7 +153,7 @@ const bot = new SnowBot(scene, {
   fx,
   sfx,
   shadow: shadowGenerator,
-  spawn: { x: 4, z: 12 },
+  spawn: { x: 1, z: 3.4 },
 });
 
 const session = new GameSession({
@@ -182,7 +182,7 @@ function beginGame() {
   pauseEl.classList.add('hidden');
   session.begin();
   input.requestLock();
-  hud.toast('F — нагреби снега · ЛКМ — лепить и бросать · снеговик-боец впереди', 4000);
+  hud.toast('Снеговик-боец прямо перед тобой, машет — это он и есть. F — снег, ЛКМ — лепить и бросать', 4600);
 }
 
 function pauseGame() {
