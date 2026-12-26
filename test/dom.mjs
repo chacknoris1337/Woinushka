@@ -161,6 +161,11 @@ check('lock hint hides', hud.lockHint.classList.contains('hidden'));
 // ---------------------------------------------------------------------------
 const canvas = document.getElementById('game');
 const input = new Input(canvas);
+
+// The game session is responsible for switching the input on; while it is off
+// every key/mouse handler bails out (that is what froze the whole game once).
+key('keydown', 'KeyW');
+check('input ignores keys until the session enables it', !input.isDown('KeyW'));
 input.active = true;
 
 function key(type, code) {
@@ -201,7 +206,20 @@ check('fallback drag-look reads mouse deltas', look.x === 12 && look.y === -6,
   JSON.stringify(look));
 check('takeLook drains deltas', input.takeLook().x === 0);
 
+// Escape asks the game to pause, but only while the input is switched on —
+// otherwise a paused game could unpause itself on the same key press.
+input.fallback = true;
+let pauseRequests = 0;
+input.onPauseRequest = () => {
+  pauseRequests += 1;
+};
+key('keydown', 'Escape');
+check('Escape requests pause while playing', pauseRequests === 1);
 input.active = false;
+key('keydown', 'Escape');
+check('no pause requests after the session switches input off', pauseRequests === 1);
+input.fallback = false;
+
 key('keydown', 'KeyQ');
 check('input ignores keys while inactive', !input.isDown('KeyQ'));
 

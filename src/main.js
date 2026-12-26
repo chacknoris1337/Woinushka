@@ -199,10 +199,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && session.active) {
     sfx.toggle();
     hud.toast(sfx.enabled ? 'Звук включён' : 'Звук выключен', 1200);
-    return;
   }
-  if (e.code !== 'Escape') return;
-  if (!session.active && !pauseEl.classList.contains('hidden') && input.fallback) resumeGame();
 });
 
 window.addEventListener('resize', () => engine.resize());

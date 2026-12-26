@@ -465,6 +465,7 @@ const hudStub = {
 
 function makeFakeInput() {
   return {
+    active: false,
     locked: true,
     fallback: false,
     left: false,
@@ -527,6 +528,27 @@ const step = (frames = 1, dt = 1 / 60) => {
 
 session.begin();
 check('session starts', session.active && hudCalls.shown);
+
+// --- controls ---
+check('begin turns the input on', gameInput.active === true);
+{
+  const zBefore = player.position.z;
+  gameInput.keys.add('KeyW');
+  step(30);
+  gameInput.keys.delete('KeyW');
+  check('W moves the player through the session', player.position.z > zBefore + 0.4,
+    `z ${zBefore.toFixed(2)} → ${player.position.z.toFixed(2)}`);
+
+  const yawBefore = cameraRig.yaw;
+  gameInput.keys.add('ArrowRight');
+  step(20);
+  gameInput.keys.delete('ArrowRight');
+  check('arrow keys turn the camera', cameraRig.yaw > yawBefore + 0.1,
+    `yaw ${yawBefore.toFixed(2)} → ${cameraRig.yaw.toFixed(2)}`);
+
+  session.reset();
+  step(1);
+}
 
 // --- scooping ---
 gameInput.keys.add('KeyF');
@@ -631,6 +653,7 @@ check('strong hit cracks a slab', hitSlab.hp < SLAB_HP, `hp=${hitSlab.hp}`);
 // --- pause / reset ---
 session.pause();
 check('pause freezes the session', !session.active);
+check('pause turns the input off', gameInput.active === false);
 step(1);
 const snowWhilePaused = inventory.snow;
 gameInput.keys.add('KeyF');
@@ -639,6 +662,7 @@ gameInput.keys.delete('KeyF');
 check('nothing changes while paused', inventory.snow === snowWhilePaused);
 session.resume();
 check('resume reactivates', session.active);
+check('resume turns the input back on', gameInput.active === true);
 
 session.reset();
 check('reset empties the hands', inventory.snow === 0 && inventory.item === null);

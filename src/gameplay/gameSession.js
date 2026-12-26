@@ -71,12 +71,15 @@ export class GameSession {
 
   begin() {
     this.active = true;
+    // Без этого флага Input игнорирует клавиши и мышь — играть нельзя.
+    this.input.active = true;
     this.hud.show();
     this.hud.setTally(this.stats);
   }
 
   pause() {
     this.active = false;
+    this.input.active = false;
     this.mode = 'idle';
     this.charge = 0;
     this.scooping = false;
@@ -88,6 +91,7 @@ export class GameSession {
 
   resume() {
     this.active = true;
+    this.input.active = true;
   }
 
   reset() {
