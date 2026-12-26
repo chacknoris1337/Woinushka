@@ -155,7 +155,8 @@ export class SnowballSystem {
    * @param {Vector3} origin точка броска (рукавица)
    * @param {Vector3} direction нормализованное направление
    * @param {{kind?: string, charge?: number, windup?: number, spread?: number,
-   *   faction?: string, thrower?: string|object}} opts
+   *   faction?: string, thrower?: string|object, damage?: number, radius?: number,
+   *   speed?: number}} opts
    *   charge — плотность кома (размер и урон), windup — замах (скорость),
    *   faction — команда бросающего (по своим не попадает), thrower — кто именно бросил.
    */
@@ -174,8 +175,8 @@ export class SnowballSystem {
       }
     }
 
-    const radius = kindRadius(kind, charge);
-    const speed = kindSpeed(kind, windup);
+    const radius = opts.radius ?? kindRadius(kind, charge);
+    const speed = opts.speed ?? kindSpeed(kind, windup);
     const def = SNOW_KINDS[kind];
 
     slot.active = true;
@@ -185,7 +186,7 @@ export class SnowballSystem {
     slot.charge = charge;
     slot.windup = windup;
     slot.radius = radius;
-    slot.damage = kindDamage(kind, charge);
+    slot.damage = opts.damage ?? kindDamage(kind, charge);
     slot.blind = def.blind;
     slot.life = 7;
     slot.vel.copyFrom(direction);
@@ -247,7 +248,8 @@ export class SnowballSystem {
           const dz = pos.z - col.z;
           const reach = col.radius + slot.radius;
           if (dx * dx + dy * dy + dz * dz <= reach * reach) {
-            impact = { type: col.kind === 'actor' ? 'actor' : 'slab', collider: col };
+            const type = col.kind === 'actor' ? 'actor' : col.kind === 'brick' ? 'brick' : 'slab';
+            impact = { type, collider: col };
             break;
           }
         }
@@ -315,6 +317,10 @@ export class SnowballSystem {
     } else if (impact.type === 'obstacle') {
       this.fx.burst(pos, Math.round(def.burst * 0.8), false);
       this.sfx.splat(slot.radius * 1.4);
+    } else if (impact.type === 'brick') {
+      this.fx.burst(pos, Math.round(def.burst * 1.1), false);
+      this.fx.debrisBurst(pos, 4, 2.4);
+      this.sfx.splat(slot.radius * 1.4);
     } else if (impact.type === 'slab') {
       this.fx.burst(pos, Math.round(def.burst * 1.2), false);
       this.fx.debrisBurst(pos, 5, 3);
@@ -338,6 +344,8 @@ export class SnowballSystem {
       windup: slot.windup,
       damage: slot.damage,
       blind: slot.blind,
+      radius: slot.radius,
+      velocity: slot.vel.clone(),
     });
   }
 

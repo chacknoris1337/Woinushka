@@ -54,6 +54,9 @@ export class ViewModel {
       stone: handMaterial(scene, 'vmStone', '#7d848c', 0.35, 0.12),
     };
 
+    /** Скин: куртка на рукавах, рукавицы и манжеты. */
+    this.skin = null;
+
     this.ballMaterials = {
       plain: handMaterial(scene, 'vmBallPlain', SNOW_KINDS.plain.color, 0.45, 0.2),
       ice: handMaterial(scene, 'vmBallIce', SNOW_KINDS.ice.color, 0.9, 0.34),
@@ -222,6 +225,20 @@ export class ViewModel {
     // Nudge it forward so the snowball clears the mittens.
     if (forward) out.addInPlace(forward.scale(0.1));
     return out;
+  }
+
+  /** Сменить скин: рукава под куртку, рукавицы и манжеты — по расцветке. */
+  setSkin(skin) {
+    if (!skin) return;
+    this.skin = skin;
+    const apply = (mat, hex, emissive) => {
+      if (!mat || !hex) return;
+      mat.diffuseColor = Color3.FromHexString(hex);
+      mat.emissiveColor = Color3.FromHexString(hex).scale(emissive);
+    };
+    apply(this._materials.sleeve, skin.jacket, 0.2);
+    apply(this._materials.glove, skin.mitt, 0.24);
+    apply(this._materials.cuff, skin.accent, 0.2);
   }
 
   update(dt) {

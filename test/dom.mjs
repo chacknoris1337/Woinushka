@@ -89,7 +89,7 @@ check('menu explains packing snow', /F/.test(document.getElementById('menu').tex
 check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
 check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
 check('menu mentions the summon key', /<kbd>B<\/kbd>/.test(document.getElementById('menu').innerHTML));
-check('page carries a build stamp', /сборка\s*14/i.test(document.body.textContent));
+check('page carries a build stamp', /сборка\s*15/i.test(document.body.textContent));
 check('stale page warning exists', !!document.getElementById('staleBanner')
   && !!document.getElementById('reloadBtn'));
 check('bot intro banner exists', !!document.getElementById('botIntro'));
@@ -110,12 +110,118 @@ check('menu introduces the teams', /9 своих|девять своих/i.test(
   document.getElementById('menu').textContent));
 check('menu warns about ice damage', /ледяной/i.test(document.getElementById('menu').textContent));
 
+
+// ---------------------------------------------------------------------------
+// Главное меню: свой боец в центре, скины и классы слева, старт снизу.
+const { Menu } = await import('../src/ui/menu.js');
+const { CLASS_IDS, classDef } = await import('../src/gameplay/classes.js');
+const { SKINS } = await import('../src/gameplay/skins.js');
+
+const menuIds = ['skinsBtn', 'classesBtn', 'skinsScreen', 'classesScreen', 'skinList', 'classList',
+  'classBadge', 'skinBtnNote', 'classBtnNote', 'helpBtn', 'menuHelp', 'skinsBack', 'classesBack',
+  'classTag', 'snowMax', 'toolHint'];
+for (const id of menuIds) {
+  check(`#${id} exists`, !!document.getElementById(id));
+}
+
+const menuEl = document.getElementById('menu');
+const skinsScreen = document.getElementById('skinsScreen');
+const classesScreen = document.getElementById('classesScreen');
+const skinsBtn = document.getElementById('skinsBtn');
+const classesBtn = document.getElementById('classesBtn');
+const startBtn = document.getElementById('startBtn');
+const centerBlock = menuEl.querySelector('.menu-center');
+
+check('menu keeps the class and skin buttons on the left', Boolean(skinsBtn && classesBtn));
+check('menu shows the player in the middle', Boolean(centerBlock));
+check('start button goes after the character',
+  Boolean(centerBlock.compareDocumentPosition(startBtn) & Node.DOCUMENT_POSITION_FOLLOWING));
+check('skins screen starts closed', skinsScreen.classList.contains('hidden'));
+check('classes screen starts closed', classesScreen.classList.contains('hidden'));
+check('help starts folded', document.getElementById('menuHelp').classList.contains('hidden'));
+
+let started = null;
+let changes = 0;
+const menu = new Menu({
+  onStart: (selection) => { started = selection; },
+  onChange: () => { changes += 1; },
+});
+
+skinsBtn.click();
+check('skins button opens the skins screen', !skinsScreen.classList.contains('hidden')
+  && classesScreen.classList.contains('hidden'));
+check('every skin has a card',
+  document.querySelectorAll('#skinList .skin-card').length === SKINS.length,
+  `${document.querySelectorAll('#skinList .skin-card').length} карточек`);
+check('skin card shows four colours',
+  document.querySelectorAll('#skinList .skin-card .skin-swatch i').length === SKINS.length * 4);
+check('skin list is styled for the screen', !!menuEl.querySelector('.menu-screen'));
+
+classesBtn.click();
+check('classes button opens the classes screen', !classesScreen.classList.contains('hidden')
+  && skinsScreen.classList.contains('hidden'));
+check('every class has a card',
+  document.querySelectorAll('#classList .class-card').length === CLASS_IDS.length,
+  `${document.querySelectorAll('#classList .class-card').length} классов`);
+check('class cards spell out the perks',
+  document.querySelectorAll('#classList .class-card li').length >= CLASS_IDS.length * 3);
+check('support card says it does not throw',
+  /не бросает снежки/i.test(document.querySelector('#classList .class-card[data-class="support"]').textContent));
+check('knight card mentions the sled shield',
+  /ледянк/i.test(document.querySelector('#classList .class-card[data-class="knight"]').textContent));
+
+const knightCard = document.querySelector('#classList .class-card[data-class="knight"]');
+knightCard.click();
+check('class card selects the class', menu.classId === 'knight' && knightCard.classList.contains('on'));
+check('class note follows the choice',
+  document.getElementById('classBtnNote').textContent === classDef('knight').name,
+  document.getElementById('classBtnNote').textContent);
+check('class badge explains the chosen class',
+  /ледянк/i.test(document.getElementById('classBadge').textContent));
+check('choice is reported to the game', changes >= 1);
+
+const pineCard = document.querySelector('#skinList .skin-card[data-skin="pine"]');
+pineCard.click();
+check('skin card selects the skin', menu.skinId === 'pine' && pineCard.classList.contains('on'));
+check('skin note follows the choice',
+  document.getElementById('skinBtnNote').textContent === 'Хвойный',
+  document.getElementById('skinBtnNote').textContent);
+check('skin choice is stored', dom.window.localStorage.getItem('woinushka.skin') === 'pine');
+check('class choice is stored', dom.window.localStorage.getItem('woinushka.class') === 'knight');
+
+menu.start();
+check('start reports the choice', started && started.classId === 'knight' && started.skinId === 'pine',
+  JSON.stringify(started));
+check('start closes the screens', skinsScreen.classList.contains('hidden')
+  && classesScreen.classList.contains('hidden'));
+
+document.getElementById('helpBtn').click();
+check('help button unfolds the instructions', !document.getElementById('menuHelp').classList.contains('hidden'));
+
+menu.setClass('defender');
+menu.setSkin('blue');
+check('class can change from code', menu.classId === 'defender' && menu.def.maxSnow === 180);
+
+const reopened = new Menu();
+check('menu remembers the choice', reopened.classId === 'defender' && reopened.skinId === 'blue',
+  `${reopened.classId} / ${reopened.skinId}`);
+
 const { Hud } = await import('../src/ui/hud.js');
 const { Input } = await import('../src/core/input.js');
 const { SNOW_KINDS, packLabel } = await import('../src/gameplay/snowballKinds.js');
 
 const hud = new Hud();
 hud.show();
+hud.setClass(classDef('defender'), SKINS[0]);
+check('hud snow max follows the class', document.getElementById('snowMax').textContent === '180',
+  document.getElementById('snowMax').textContent);
+check('hud names the class', document.getElementById('classTag').textContent === 'защитник',
+  document.getElementById('classTag').textContent);
+check('hud hints the class tool', /ком/i.test(document.getElementById('toolHint').textContent),
+  document.getElementById('toolHint').textContent);
+hud.setClass(classDef('knight'), SKINS[0]);
+check('hud hint follows the class tool', /ледянк/i.test(document.getElementById('toolHint').textContent),
+  document.getElementById('toolHint').textContent);
 check('hud.show reveals the HUD', !hud.root.classList.contains('hidden'));
 hud.hide();
 check('hud.hide hides the HUD', hud.root.classList.contains('hidden'));

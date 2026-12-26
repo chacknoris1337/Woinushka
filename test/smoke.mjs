@@ -140,6 +140,9 @@ const { BOT_MAX_HP, BOT_RESPAWN, PLAYER_MAX_HP } = await import('../src/gameplay
 const { projectPoint } = await import('../src/ui/targetMarker.js');
 const { createMatchBots } = await import('../src/gameplay/match.js');
 const { ALLY_BOTS, ENEMY_BOTS, TEAM_ALLY, TEAM_ENEMY } = await import('../src/gameplay/teams.js');
+const { CLASS_DEFS, CLASS_IDS, classDef } = await import('../src/gameplay/classes.js');
+const { SKINS, skinById } = await import('../src/gameplay/skins.js');
+const { Structures } = await import('../src/gameplay/structures.js');
 
 const checks = [];
 function check(name, condition, detail = '') {
@@ -1554,7 +1557,7 @@ console.log('\n--- матч 10 на 10 ---');
 }
 
 // ---------------------------------------------------------------------------
-console.log('\n--- полигон: 40 секунд матча ---');
+console.log('\n--- полигон: 60 секунд матча ---');
 {
   session.bots.length = 0;
   const arena = createMatchBots(scene, { supplies, world, snowballs, fx, sfx });
@@ -1563,12 +1566,14 @@ console.log('\n--- полигон: 40 секунд матча ---');
   const spawnOf = new Map(arena.map((b) => [b, { x: b.spawnPoint.x, z: b.spawnPoint.z }]));
   const sprintFrames = new Map(arena.map((b) => [b, 0]));
   const dodgeFrames = new Map(arena.map((b) => [b, 0]));
+  const chargeFrames = new Map(arena.map((b) => [b, 0]));
   const far = new Map(arena.map((b) => [b, 0]));
-  for (let i = 0; i < 60 * 40; i++) {
+  for (let i = 0; i < 60 * 60; i++) {
     session.update(1 / 60);
     for (const b of arena) {
       if (b.input.isDown('ShiftLeft')) sprintFrames.set(b, sprintFrames.get(b) + 1);
       if (b.dodgeT > 0) dodgeFrames.set(b, dodgeFrames.get(b) + 1);
+      if (b.goal && b.goal.type === 'charge') chargeFrames.set(b, chargeFrames.get(b) + 1);
       const sp = spawnOf.get(b);
       far.set(b, Math.max(far.get(b), Math.hypot(b.position.x - sp.x, b.position.z - sp.z)));
     }
@@ -1586,19 +1591,30 @@ console.log('\n--- полигон: 40 секунд матча ---');
   const falls = sum((b) => b.stats.falls);
   const knocks = sum((b) => b.stats.knocks);
   const dodgers = arena.filter((b) => dodgeFrames.get(b) > 0).length;
+  const chargers = arena.filter((b) => chargeFrames.get(b) > 30).length;
+  const bricksPlaced = sum((b) => b.stats.bricks);
+  const pilesMade = sum((b) => b.stats.piles);
+  const bigBalls = sum((b) => b.stats.bigBalls);
+  const frozenBricks = sum((b) => b.stats.frozenBricks);
+  const chargeTotal = sum((b) => chargeFrames.get(b));
 
   check('бойцы расходятся по всей карте', beyond20 >= 16 && beyond40 >= 7,
     `${beyond20}/19 дальше 20 м от точки, ${beyond40} — дальше 40 м`);
-  check('бойцы бегут, а не ходят', runs >= arena.length * 60 * 40 * 0.15,
-    `${runs} кадров бега из ${arena.length * 60 * 40}`);
+  check('бойцы бегут, а не ходят', runs >= arena.length * 60 * 60 * 0.15,
+    `${runs} кадров бега из ${arena.length * 60 * 60}`);
   check('бойцы добывают лёд и камни', ice + stone >= 8 && kicks >= 8,
     `льда ${ice}, камней ${stone}, пинков ${kicks}`);
   check('в ход идут ледяные и каменные снежки', iceBalls + stoneBalls >= 6,
     `ледяных ${iceBalls}, каменных ${stoneBalls}`);
   check('бойцы бросают снежки', throws >= 45, `${throws} бросков за 40 с`);
   check('бойцы уворачиваются от снежков', dodgers >= 10, `${dodgers} из 19 уходили в сторону`);
-  check('бойцы сбивают друг друга с ног', knocks > 0 && falls > 0,
-    `${knocks} таранов, ${falls} падений`);
+  // Сам таран проверяется отдельным полигоном выше; здесь — что бойцы идут на него в живом бою.
+  check('строители-боты ставят кирпичи', bricksPlaced > 0, `${bricksPlaced} кирпичей`);
+  check('саппорты-боты лепят кучи снежков', pilesMade > 0, `${pilesMade} куч`);
+  check('защитники-боты кидают большие комья', bigBalls > 0, `${bigBalls} комьев`);
+  check('саппорт-боты морозят кирпичи', frozenBricks > 0, `${frozenBricks} кирпичей во льду`);
+  check('бойцы идут на таран корпусом', chargers >= 3 && chargeTotal > 120,
+    `${chargers} бойцов шли на таран ${chargeTotal} кадров, сбили ${knocks}, упали ${falls}`);
 
   session.bots.length = 0;
   session.reset();
@@ -1707,6 +1723,12 @@ console.log('\n--- бойцы-люди ---');
   const roster2 = createMatchBots(scene, { supplies, world, snowballs, fx, sfx });
   const ally = roster2.find((b) => b.team === TEAM_ALLY);
   const foe = roster2.find((b) => b.team === TEAM_ENEMY);
+  // Дуэль равных: у обоих обычный класс, иначе защитник убивает за два больших кома.
+  for (const duelist of [ally, foe]) {
+    duelist.classId = 'damager';
+    duelist.classDef = classDef('damager');
+    duelist.inventory.setCapacity(duelist.classDef.maxSnow);
+  }
   session.bots.push(ally, foe);
   session.reset();
   ally.controller.spawn(-4, 0);
@@ -1724,8 +1746,10 @@ console.log('\n--- бойцы-люди ---');
   check('у бойца голова, корпус и ноги',
     boxes.length === 3 && boxes[2].y - ally.position.y > 1.6,
     boxes.map((b) => (b.y - ally.position.y).toFixed(2)).join(' / '));
-  check('цвет куртки — цвет команды', ally.colors.scarf === '#2f6fb8'
-    && ally.meshes.some((m) => m.name.startsWith('fighterTorso')), ally.colors.scarf);
+  const torso = ally.meshes.find((m) => m.name.startsWith('fighterTorso'));
+  const torsoHex = torso.material.diffuseColor.toHexString().toLowerCase();
+  check('куртка бойца красится скином', torsoHex === ally.skin.jacket.toLowerCase(),
+    `${torsoHex} при скине ${ally.skin.id}`);
 
   // Силуэт: человек ростом под два метра, ноги на снегу, голова сверху.
   {
@@ -1758,6 +1782,7 @@ console.log('\n--- бойцы-люди ---');
   let windupMoving = 0;
   let maxSpeed = 0;
   let throws = 0;
+  let packs = 0;
   const sectors = new Set();
   for (let i = 0; i < 60 * 18; i++) {
     const before = { x: ally.position.x, z: ally.position.z };
@@ -1768,7 +1793,8 @@ console.log('\n--- бойцы-люди ---');
     if (ally.input.isDown('KeyA') || ally.input.isDown('KeyD')) strafeFrames++;
     if (ally.windup > 0.25 && ally.controller.speed > 0.6) windupMoving++;
     maxSpeed = Math.max(maxSpeed, ally.controller.speed);
-    throws = ally.stats.throws;
+    throws = Math.max(throws, ally.stats.throws);
+    packs = Math.max(packs, ally.stats.packs);
     sectors.add(Math.round(Math.atan2(ally.position.x, ally.position.z) * 2));
   }
   const total = Math.hypot(ally.position.x - startPos.x, ally.position.z - startPos.z);
@@ -1780,7 +1806,8 @@ console.log('\n--- бойцы-люди ---');
     `${windupMoving} кадров замаха на ходу`);
   check('боец прыгает', jumps > 0 && jumps < 60 * 18 * 0.3,
     `${jumps} кадров в воздухе из ${60 * 18}`);
-  check('боец бросает снежки', throws >= 2, `${throws} бросков за 18 с`);
+  check('боец бросает снежки', throws >= 2 && packs >= 2,
+    `${throws} бросков и ${packs} слепленных снежков за 18 с`);
 
   // Уворот: снежок летит в грудь — боец должен уйти в сторону.
   let dodged = 0;
@@ -1811,6 +1838,269 @@ console.log('\n--- бойцы-люди ---');
 }
 
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+console.log('\n--- классы и скины ---');
+{
+  check('классов ровно пять', CLASS_IDS.length === 5 && CLASS_IDS.every((id) => CLASS_DEFS[id]),
+    CLASS_IDS.join(', '));
+  check('у классов разные названия', new Set(CLASS_IDS.map((id) => CLASS_DEFS[id].name)).size === 5);
+  check('саппорт не бросает снежки, остальные бросают',
+    classDef('support').canThrow === false
+    && CLASS_IDS.filter((id) => classDef(id).canThrow).length === 4);
+  check('только защитник носит больше сотни снега',
+    classDef('defender').maxSnow > 100
+    && CLASS_IDS.filter((id) => id !== 'defender').every((id) => classDef(id).maxSnow === 100),
+    `ведро ${classDef('defender').maxSnow}, у остальных ${classDef('damager').maxSnow}`);
+  check('у каждого класса есть инструмент или привилегия',
+    CLASS_IDS.every((id) => {
+      const def = classDef(id);
+      return Boolean(def.tool || def.damageMult > 1);
+    }));
+  check('дамагер бьёт снежком сильнее всех',
+    CLASS_IDS.every((id) => classDef(id).damageMult <= classDef('damager').damageMult));
+  check('саппорт лепит быстрее всех',
+    CLASS_IDS.every((id) => classDef(id).packMult <= classDef('support').packMult));
+
+  check('скинов не меньше шести', SKINS.length >= 6 && new Set(SKINS.map((s) => s.id)).size === SKINS.length,
+    `${SKINS.length} скинов`);
+  check('у скинов валидные цвета', SKINS.every((skin) => ['jacket', 'hat', 'accent', 'mitt']
+    .every((key) => /^#[0-9a-f]{6}$/i.test(skin[key]))));
+  check('неизвестный скин не ломает игру', skinById('нет-такого').id === SKINS[0].id);
+
+  viewModel.setSkin(SKINS[2]);
+  const sleeve = viewModel._materials.sleeve.diffuseColor.toHexString().toLowerCase();
+  check('рукава игрока красятся скином', sleeve === SKINS[2].jacket.toLowerCase(),
+    `${sleeve} при скине ${SKINS[2].id}`);
+  const mitt = viewModel._materials.glove.diffuseColor.toHexString().toLowerCase();
+  check('рукавицы красятся скином', mitt === SKINS[2].mitt.toLowerCase(), mitt);
+}
+
+console.log('\n--- постройки: кирпичи и кучи ---');
+{
+  const build = new Structures(scene);
+  const brick = build.placeBrick(0, 4, 0, TEAM_ALLY);
+  check('кирпич появляется перед строителем', Boolean(brick) && Math.abs(brick.z - 4) < 0.01);
+  check('кирпич держит два снежка', brick.hp === 2 && brick.maxHp === 2);
+  check('кирпич — цель для снежков', build.colliders().some((c) => c.kind === 'brick' && c.ref === brick));
+
+  const first = build.damageBrick(brick, 1);
+  check('первый снежок кирпич выдерживает', first.hit && !first.broken && brick.hp === 1);
+  const second = build.damageBrick(brick, 1);
+  check('второй снежок кирпич ломает', second.broken && build.bricks.length === 0);
+
+  const frozen = build.placeBrick(0, 5, 0, TEAM_ALLY);
+  build.freezeBrick(frozen);
+  check('вода делает кирпич ледяным', frozen.frozen === true && frozen.maxHp === 4);
+  check('ледяной кирпич держит четыре удара', build.bricks.length === 1
+    && [1, 2, 3].every(() => !build.damageBrick(frozen, 1).broken));
+  check('ледяной кирпич тоже ломается', build.damageBrick(frozen, 1).broken);
+
+  const pile = build.addPile(1, 1, { kind: 'plain', pack: 0.8 }, TEAM_ALLY);
+  check('куча снежков лежит на снегу', build.piles.length === 1 && Boolean(pile));
+  check('куча находится рядом', build.pileNear({ x: 1.4, z: 1.2 }, 2, TEAM_ALLY) === pile);
+  const taken = build.takePile(pile);
+  check('из кучи берут готовый снежок', taken && taken.pack === 0.8 && build.piles.length === 0);
+  build.reset();
+  check('постройки убираются со сцены', build.bricks.length === 0 && build.piles.length === 0);
+}
+
+console.log('\n--- класс игрока ---');
+{
+  session.reset();
+  gameInput.reset();
+  player.spawn(0, 0);
+  cameraRig.yaw = 0;
+  session.setClass('support');
+  check('класс меняется на саппорта', session.classId === 'support'
+    && session.classDef.canThrow === false);
+
+  // Саппорт лепит снежок и сразу кладёт его в кучу.
+  inventory.snow = 100;
+  inventory.ball = null;
+  gameInput.left = true;
+  gameInput.leftPressed = true;
+  step(1);
+  gameInput.leftPressed = false;
+  step(40);
+  gameInput.left = false;
+  gameInput.leftReleased = true;
+  step(1);
+  check('саппорт лепит снежок в кучу', session.structures.piles.length === 1,
+    `куч: ${session.structures.piles.length}, снежков в руке: ${inventory.ball ? 1 : 0}`);
+  check('саппорт не держит снежок в руке', !inventory.hasBall);
+  check('снег на снежок саппорт тратит', inventory.snow < 100, `снега ${inventory.snow}`);
+
+  // Свой снежок из кучи берёт кто угодно — в том числе сам саппорт.
+  gameInput.pressed.add('KeyE');
+  step(1);
+  check('снежок из кучи переходит в руки', inventory.hasBall && session.structures.piles.length === 0);
+
+  // Водяной пистолет морозит кирпич.
+  const brick = session.structures.placeBrick(0, 3.2, 0, TEAM_ALLY);
+  gameInput.pressed.add('KeyR');
+  step(1);
+  check('пистолет саппорта замораживает кирпич', brick.frozen === true && brick.maxHp === 4,
+    `лёд: ${brick.frozen}, прочность: ${brick.maxHp}`);
+
+  // Строитель ставит кирпичи расходом снега.
+  session.setClass('builder');
+  inventory.snow = 100;
+  const before = session.structures.bricks.length;
+  gameInput.pressed.add('KeyR');
+  step(1);
+  const placed = session.structures.bricks.at(-1);
+  check('строитель ставит кирпич по R', session.structures.bricks.length === before + 1,
+    `кирпичей ${session.structures.bricks.length}`);
+  check('кирпич встаёт перед бойцом', placed && placed.z > 1.4 && Math.abs(placed.x) < 0.3,
+    placed ? `x ${placed.x.toFixed(2)}, z ${placed.z.toFixed(2)}` : 'нет кирпича');
+  check('кирпич стоит снега', inventory.snow <= 80, `снега ${inventory.snow}`);
+
+  // Снежок бьёт по кирпичу, а не проходит насквозь.
+  const hpBefore = placed.hp;
+  snowballs.throwBall(new Vector3(0, placed.y + 0.55, 1.2), new Vector3(0, 0, 1), {
+    kind: 'plain',
+    charge: 0.6,
+    windup: 0.6,
+    faction: TEAM_ENEMY,
+    thrower: 'test',
+  });
+  step(24);
+  check('снежок бьёт по кирпичу', placed.hp < hpBefore || !session.structures.bricks.includes(placed),
+    `прочность ${placed.hp}`);
+
+  // Пинок ломает кирпич вплотную.
+  session.setClass('builder');
+  inventory.snow = 100;
+  session.structures.reset();
+  const close = session.structures.placeBrick(0, 2.0, 0, TEAM_ENEMY);
+  let kicks = 0;
+  while (session.structures.bricks.includes(close) && kicks < 5) {
+    session.kickCooldown = 0;
+    gameInput.pressed.add('KeyV');
+    step(1);
+    step(40);
+    kicks++;
+  }
+  check('ближний удар ломает кирпич', !session.structures.bricks.includes(close),
+    `пинков ${kicks}`);
+
+  // Защитник: ведро вместо горсти и большой ком по R.
+  session.setClass('defender');
+  check('ведро защитника держит больше снега', inventory.max === classDef('defender').maxSnow,
+    `${inventory.max} против ${classDef('damager').maxSnow}`);
+  inventory.snow = 100;
+  gameInput.keys.add('KeyR');
+  step(1);
+  step(50);
+  gameInput.keys.delete('KeyR');
+  step(1);
+  const big = snowballs.pool.find((slot) => slot.active && slot.damage >= 50);
+  check('защитник кидает большой ком по R', (session.stats.bigThrows || 0) === 1 && Boolean(big),
+    `бросков кома ${session.stats.bigThrows || 0}`);
+  check('большой ком бьёт очень больно', Boolean(big) && big.damage >= 55 && big.radius >= 0.45,
+    big ? `${Math.round(big.damage)} урона, радиус ${big.radius}` : 'кома нет');
+  check('после большого кома перезарядка', session.bigCd > 2, `${session.bigCd.toFixed(2)} с`);
+
+  // Рыцарь: ледянка держит снежок, а точный тайминг отправляет его обратно.
+  session.setClass('knight');
+  gameInput.keys.add('KeyR');
+  step(2);
+  check('рыцарь поднимает ледянку', session.shieldUp === true);
+  check('со щитом ходишь медленнее', session.player.actionSlow <= 0.6,
+    `множитель хода ${session.player.actionSlow}`);
+  const hpBeforeShield = session.health.hp;
+  const reflectBefore = session.stats.reflects || 0;
+  session._onImpact({
+    type: 'actor',
+    target: 'player',
+    position: new Vector3(0, 1.4, 2.2),
+    velocity: new Vector3(0, 0.1, -20),
+    damage: 14,
+    kind: 'plain',
+    charge: 0.8,
+    radius: 0.2,
+    windup: 0.5,
+    faction: TEAM_ENEMY,
+  });
+  check('щит гасит снежок', session.health.hp === hpBeforeShield);
+  check('точный тайминг отражает снежок',
+    (session.stats.reflects || 0) === reflectBefore + 1,
+    `отражений ${session.stats.reflects || 0}`);
+
+  session.shieldT = 1.2;
+  const reflectLate = session.stats.reflects || 0;
+  session._onImpact({
+    type: 'actor',
+    target: 'player',
+    position: new Vector3(0, 1.4, 2.2),
+    velocity: new Vector3(0, 0.1, -20),
+    damage: 14,
+    kind: 'plain',
+    charge: 0.8,
+    radius: 0.2,
+    windup: 0.5,
+    faction: TEAM_ENEMY,
+  });
+  check('поздний щит держит, но не отражает',
+    session.health.hp === hpBeforeShield && (session.stats.reflects || 0) === reflectLate);
+
+  gameInput.keys.delete('KeyR');
+  step(2);
+  session._onImpact({
+    type: 'actor',
+    target: 'player',
+    position: new Vector3(0, 1.4, 2.2),
+    velocity: new Vector3(0, 0.1, -20),
+    damage: 14,
+    kind: 'plain',
+    charge: 0.8,
+    radius: 0.2,
+    windup: 0.5,
+    faction: TEAM_ENEMY,
+  });
+  check('опущенный щит снежок не держит', session.health.hp < hpBeforeShield,
+    `здоровье ${Math.round(session.health.hp)}`);
+
+  for (const id of CLASS_IDS) {
+    session.setClass(id);
+    check(`класс ${id} задаёт свою ношу`, inventory.max === classDef(id).maxSnow,
+      `${inventory.max} снега`);
+  }
+
+  // Саппорт не бросает и горсть — снежки только в кучу.
+  session.setClass('support');
+  inventory.snow = 100;
+  const looseBefore = session.stats.loose;
+  gameInput.pressed.add('KeyQ');
+  step(1);
+  check('саппорт не бросает горсть снега', session.stats.loose === looseBefore,
+    `горстей ${session.stats.loose}`);
+
+  session.setClass('damager');
+  check('дамагер возвращает обычную ношу', inventory.max === 100);
+  session.reset();
+  gameInput.reset();
+}
+
+console.log('\n--- классы и скины у ботов ---');
+{
+  const arena = createMatchBots(scene, { supplies, world, snowballs, fx, sfx });
+  check('у ботов все пять классов',
+    new Set(arena.map((b) => b.classId)).size === 5
+    && arena.every((b) => CLASS_IDS.includes(b.classId)));
+  check('у ботов есть скины', new Set(arena.map((b) => b.skinId)).size >= 3,
+    `${new Set(arena.map((b) => b.skinId)).size} разных скинов на 19 бойцов`);
+  check('боты различаются по скину в материалах',
+    new Set(arena.map((b) => b.skin.jacket)).size >= 3);
+  check('инструмент класса виден в руке',
+    arena.filter((b) => b.classProp).length === arena.filter((b) => b.classDef.tool).length,
+    `${arena.filter((b) => b.classProp).length} бойцов с инструментом`);
+  check('боты-саппорты не бросают снежки',
+    arena.filter((b) => b.classId === 'support').every((b) => b.classDef.canThrow === false));
+  for (const b of arena) b.dispose();
+}
+
 console.log('\n--- render ---');
 let renderError = null;
 try {

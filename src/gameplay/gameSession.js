@@ -1,9 +1,19 @@
 import { Vector3 } from '@babylonjs/core';
-import { PACK_TIME, SCOOP_RATE, WINDUP_TIME, kindSpeed, packLabel } from './snowballKinds.js';
+import {
+  PACK_TIME,
+  SCOOP_RATE,
+  WINDUP_TIME,
+  kindDamage,
+  kindSpeed,
+  packLabel,
+} from './snowballKinds.js';
 import { raycastTerrain } from '../world/terrain.js';
 import { Health } from './health.js';
 import { angleDelta } from '../core/mathutil.js';
 import { TEAM_ALLY, TEAM_ENEMY } from './teams.js';
+import { CLASS_IDS, classDef } from './classes.js';
+import { skinById } from './skins.js';
+import { Structures } from './structures.js';
 import {
   BLIND_TIME,
   BODY_REACH,
@@ -66,6 +76,9 @@ export class GameSession {
     mounds = [],
     bot = null,
     bots = null,
+    structures = null,
+    classId = 'damager',
+    skinId = 'blue',
   }) {
     this.input = input;
     this.player = player;
@@ -87,6 +100,30 @@ export class GameSession {
     this.score = { [TEAM_ALLY]: 0, [TEAM_ENEMY]: 0 };
     /** Ближайший живой враг — для панели и маркера. */
     this.nearestEnemy = null;
+
+    /** Класс и скин игрока: из меню. */
+    this.classId = CLASS_IDS.includes(classId) ? classId : 'damager';
+    this.classDef = classDef(this.classId);
+    this.skinId = skinById(skinId).id;
+    this.skin = skinById(this.skinId);
+
+    /** Постройки: кирпичи строителя и кучи снежков саппорта. */
+    this.structures = structures || new Structures(this.snowballs.scene);
+    for (const b of this.bots) if (!b.structures) b.structures = this.structures;
+
+    /** Инструменты класса. */
+    this.shieldUp = false;
+    this.shieldT = 0;
+    this.bigT = 0;
+    this.bigCharge = 0;
+    this.bigCd = 0;
+    this.brickCd = 0;
+    this.waterT = 0;
+    this.pileCd = 0;
+
+    if (this.inventory && typeof this.inventory.setCapacity === 'function') {
+      this.inventory.setCapacity(this.classDef.maxSnow);
+    }
 
     /** Здоровье игрока: восстанавливается, если по нему не попадали. */
     this.health = new Health(PLAYER_MAX_HP, {
@@ -111,6 +148,7 @@ export class GameSession {
     this.nearMound = false;
     this.nearSlab = null;
     this.kickCooldown = 0;
+    this.bigCd = 0;
 
     this.stats = {
       throws: 0,
@@ -196,6 +234,15 @@ export class GameSession {
     this.scoopAccum = 0;
     this.kickCooldown = 0;
     this.nearSlab = null;
+    if (this.structures) this.structures.reset();
+    this.shieldUp = false;
+    this.shieldT = 0;
+    this.bigT = 0;
+    this.bigCd = 0;
+    this.bigCharge = 0;
+    this.brickCd = 0;
+    this.waterT = 0;
+    this.pileCd = 0;
     for (const key of Object.keys(this.stats)) this.stats[key] = 0;
     this.hud.setTally(this.stats);
     this.hud.setItem(null);
@@ -240,7 +287,9 @@ export class GameSession {
           ? 0.86
           : this.mode === 'windup'
             ? 0.9
-            : 1;
+            : this.shieldUp
+              ? classDef('knight').shield.slow
+              : 1;
     player.update(dt, input, cameraRig.yaw, this.world);
     cameraRig.updateTransform(dt, player);
 
@@ -255,6 +304,7 @@ export class GameSession {
       this._updateLooseThrow();
       this._updateKick(dt);
       this._updatePickup(dt);
+      this._updateClassTool(dt);
       this._updateSummon();
     }
 
@@ -346,7 +396,8 @@ export class GameSession {
     const { input, inventory } = this;
 
     if (this.mode === 'pack') {
-      this.charge = Math.min(inventory.maxCharge(), this.charge + dt / PACK_TIME);
+      const packSpeed = Math.max(0.2, this.classDef.packMult || 1);
+      this.charge = Math.min(inventory.maxCharge(), this.charge + dt / (PACK_TIME / packSpeed));
       if (!input.left) {
         const pack = this.charge;
         this.mode = 'idle';
@@ -402,6 +453,16 @@ export class GameSession {
       inventory.takeItem();
       this.hud.setItem(null);
     }
+    // Саппорт не бросает: готовый снежок сразу уходит в кучу для своих.
+    if (!this.classDef.canThrow) {
+      this.stats.packs++;
+      this.sfx.pack();
+      this._handPos.copyFrom(this._origin);
+      this.fx.burst(this._handPos, Math.round(2 + pack * 4), false);
+      this._dropPile({ kind, pack });
+      return;
+    }
+
     inventory.makeBall(kind, pack);
     this.stats.packs++;
     this.sfx.pack();
@@ -427,6 +488,9 @@ export class GameSession {
       kind: ball.kind,
       charge: ball.pack,
       windup,
+      damage: kindDamage(ball.kind, ball.pack) * (this.classDef.damageMult || 1),
+      faction: TEAM_ALLY,
+      thrower: 'player',
     });
     viewModel.playThrow();
     sfx.whoosh(0.35 + windup * 0.65);
@@ -441,6 +505,10 @@ export class GameSession {
     const rightClick = input.rightPressed && !input.fallback;
     if (!input.wasPressed('KeyQ') && !rightClick) return;
     if (this.mode === 'pack' || this.mode === 'windup') return;
+    if (!this.classDef.canThrow) {
+      this.hud.toast('Саппорт не бросает снежки — лепи в кучу, её возьмут свои', 1800);
+      return;
+    }
 
     if (inventory.snow < LOOSE_SNOW + 1) {
       this.hud.toast('Горсть снега — нужен снег в руках', 1600);
@@ -474,6 +542,27 @@ export class GameSession {
   }
 
   /** Глыба прямо перед игроком, в пределах пинка. */
+  /** Кирпич вплотную перед игроком — его ломает пинок. */
+  _nearestBrick() {
+    if (!this.structures) return null;
+    const p = this.player.position;
+    const yaw = this.cameraRig.yaw;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    let best = null;
+    let bestDist = KICK_RANGE + 0.6;
+    for (const brick of this.structures.bricks) {
+      const dx = brick.x - p.x;
+      const dz = brick.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > bestDist) continue;
+      if (dist > 0.001 && (dx * fx + dz * fz) / dist < KICK_ARC) continue;
+      bestDist = dist;
+      best = brick;
+    }
+    return best;
+  }
+
   _nearestSlab() {
     const p = this.player.position;
     const yaw = this.cameraRig.yaw;
@@ -510,6 +599,17 @@ export class GameSession {
     this._handPos.y += 0.25;
     this.fx.burst(this._handPos, 6, false);
 
+    // Ближний удар по кирпичу строителя: стены ломаются вплотную.
+    const brick = this._nearestBrick();
+    if (brick) {
+      const result = this.structures.damageBrick(brick, 1);
+      this.hud.hit();
+      this.sfx.hit(true);
+      this.fx.debrisBurst(new Vector3(brick.x, brick.y, brick.z), 7, 3);
+      if (result.broken) this.hud.popup('кирпич разбит');
+      return;
+    }
+
     const slab = this.nearSlab;
     if (!slab) return;
 
@@ -536,6 +636,22 @@ export class GameSession {
 
     const near = supplies.nearby;
     if (!near) {
+      // Куча снежков саппорта: подойти и взять готовый.
+      const pile = inventory.hasBall
+        ? null
+        : this.structures.pileNear(this.player.position, 2.4, TEAM_ALLY);
+      if (pile) {
+        hud.setPrompt('E — взять снежок из кучи');
+        if (input.wasPressed('KeyE')) {
+          const ball = this.structures.takePile(pile);
+          if (ball) {
+            inventory.makeBall(ball.kind, ball.pack);
+            this.sfx.pack();
+            hud.toast('Снежок из кучи — в руке', 1400);
+          }
+        }
+        return;
+      }
       hud.setPrompt(this.nearSlab ? 'V — пнуть глыбу льда' : null);
       return;
     }
@@ -590,6 +706,7 @@ export class GameSession {
   /** Цели для летящих снежков: глыбы, все бойцы и сам игрок. */
   _targets() {
     const list = this.supplies.colliders();
+    if (this.structures) list.push(...this.structures.colliders());
     if (this.health.alive && !this.downed) list.push(...this._playerHitboxes());
     for (const b of this.bots) list.push(...b.hitboxes());
     return list;
@@ -711,6 +828,8 @@ export class GameSession {
 
   _updateBots(dt) {
     if (!this.bots.length) return;
+    // Бойцы, добавленные после старта, тоже получают постройки: кирпичи и кучи общие.
+    for (const bot of this.bots) if (!bot.structures) bot.structures = this.structures;
     const actors = this._actors();
     const flying = this.snowballs && typeof this.snowballs.flyingBalls === 'function'
       ? this.snowballs.flyingBalls()
@@ -742,6 +861,190 @@ export class GameSession {
       ally: { alive: allyAlive, total: allyBots + 1, score: this.score[TEAM_ALLY] },
       enemy: { alive: enemyAlive, total: enemyBots, score: this.score[TEAM_ENEMY] },
     };
+  }
+
+  // ------------------------------------------------------------------ класс
+
+  /** Сменить класс: ёмкость, инструмент, сброс зарядов. */
+  setClass(id) {
+    if (!CLASS_IDS.includes(id)) return this.classDef;
+    this.classId = id;
+    this.classDef = classDef(id);
+    this.shieldUp = false;
+    this.shieldT = 0;
+    this.bigT = 0;
+    this.bigCd = 0;
+    this.bigCharge = 0;
+    this.brickCd = 0;
+    this.waterT = 0;
+    if (this.mode === 'pack' || this.mode === 'windup') this.mode = 'idle';
+    this.inventory.setCapacity(this.classDef.maxSnow);
+    if (this.hud.setClass) this.hud.setClass(this.classDef, this.skin);
+    return this.classDef;
+  }
+
+  /** Сменить скин (расцветку). */
+  setSkin(id) {
+    this.skin = skinById(id);
+    this.skinId = this.skin.id;
+    if (this.viewModel && this.viewModel.setSkin) this.viewModel.setSkin(this.skin);
+    if (this.hud.setClass) this.hud.setClass(this.classDef, this.skin);
+    return this.skin;
+  }
+
+  get isSupport() {
+    return !this.classDef.canThrow;
+  }
+
+  /** Клавиша R и всё, что за ней стоит: пистолет, ведро, кирпичи, ледянка. */
+  _updateClassTool(dt) {
+    this.bigCd = Math.max(0, this.bigCd - dt);
+    this.brickCd = Math.max(0, this.brickCd - dt);
+    this.waterT = Math.max(0, this.waterT - dt);
+    this.pileCd = Math.max(0, this.pileCd - dt);
+    const tool = this.classDef.tool;
+
+    if (tool === 'shield') {
+      const up = this.input.isDown('KeyR') && this.health.alive && !this.downed;
+      if (up && !this.shieldUp) {
+        this.shieldUp = true;
+        this.shieldT = 0;
+        this.sfx.pack();
+        this.hud.setPrompt('щит поднят');
+      } else if (!up && this.shieldUp) {
+        this.shieldUp = false;
+        this.hud.setPrompt(null);
+      }
+      if (this.shieldUp) this.shieldT += dt;
+      return;
+    }
+
+    if (tool === 'water') {
+      if (this.input.wasPressed('KeyR')) this._shootWater();
+      return;
+    }
+
+    if (tool === 'bricks') {
+      if (this.input.wasPressed('KeyR')) this._placeBrick();
+      return;
+    }
+
+    if (tool === 'bucket') {
+      // Зажать R — накатить большой ком, отпустить — бросить.
+      if (this.input.isDown('KeyR') && this.bigCd <= 0 && this.health.alive) {
+        this.bigCharge = Math.min(1, this.bigCharge + dt / 1.1);
+        this.hud.setCharge(this.bigCharge, true, `большой ком ${Math.round(this.bigCharge * 100)}%`, 'pack');
+        if (this.input.wasPressed('KeyR')) this.hud.toast('Большой ком — отпусти R, чтобы бросить', 1400);
+      } else if (!this.input.isDown('KeyR') && this.bigCharge > 0) {
+        if (this.bigCharge > 0.35) this._throwBigBall();
+        this.bigCharge = 0;
+        this.hud.setCharge(0, false, '', '');
+      }
+    }
+  }
+
+  /** Водяной пистолет саппорта: замораживает кирпичи перед собой. */
+  _shootWater() {
+    if (this.waterT > 0) return null;
+    this.waterT = 0.35;
+    this.sfx.whoosh(0.2);
+    const p = this.player.position;
+    const yaw = this.cameraRig.yaw;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+
+    this._handPos.copyFrom(p);
+    this._handPos.y += 1.35;
+    this._handPos.x += fx * 0.5;
+    this._handPos.z += fz * 0.5;
+    this.fx.burst(this._handPos, 5, false);
+
+    let frozen = 0;
+    for (const brick of this.structures.bricks) {
+      const dx = brick.x - p.x;
+      const dz = brick.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 9) continue;
+      if (dist > 0.001 && (dx * fx + dz * fz) / dist < 0.35) continue;
+      if (brick.team !== TEAM_ALLY && brick.frozen) continue;
+      if (this.structures.freezeBrick(brick)) frozen++;
+    }
+    if (frozen > 0) {
+      this.stats.frozen = (this.stats.frozen || 0) + frozen;
+      this.hud.popup('кирпич во льду', 'hit');
+      this.hud.toast(`Стена укреплена льдом: ${frozen}`, 1600);
+    } else {
+      this.hud.toast('Пистолет бьёт водой — нужен кирпич перед тобой', 1400);
+    }
+    return frozen;
+  }
+
+  /** Кирпич из снега перед собой (строитель). */
+  _placeBrick() {
+    const def = this.classDef.brick;
+    if (this.brickCd > 0) return null;
+    if (this.inventory.snow < def.cost) {
+      this.hud.toast(`На кирпич нужно ${def.cost} снега — зажми F`, 1600);
+      return null;
+    }
+    const p = this.player.position;
+    const yaw = this.cameraRig.yaw;
+    const x = p.x + Math.sin(yaw) * def.range;
+    const z = p.z + Math.cos(yaw) * def.range;
+    const brick = this.structures.placeBrick(x, z, yaw, TEAM_ALLY);
+    this.inventory.spend(def.cost);
+    this.brickCd = def.cooldown;
+    this.stats.bricks = (this.stats.bricks || 0) + 1;
+    this.sfx.pack();
+    this._handPos.copyFrom(p);
+    this._handPos.y += 1.1;
+    this.fx.burst(this._handPos, 4, false);
+    this.hud.toast('Кирпич поставлен — из кирпичей получается стена', 1300);
+    return brick;
+  }
+
+  /** Большой ком защитника: медленный, тяжёлый, бьёт очень больно. */
+  _throwBigBall() {
+    const big = this.classDef.bigBall;
+    if (!big || this.bigCd > 0) return null;
+    if (this.inventory.snow < 25) {
+      this.hud.toast('На большой ком нужно 25 снега — зажми F', 1600);
+      return null;
+    }
+    this._computeAim();
+    this._throwFrom.copyFrom(this._origin);
+    this.inventory.spend(25);
+    const ball = this.snowballs.throwBall(this._throwFrom, this._aim, {
+      kind: 'plain',
+      charge: 1,
+      windup: this.bigCharge,
+      damage: big.damage,
+      radius: big.radius,
+      speed: big.speed,
+      faction: TEAM_ALLY,
+      thrower: 'player',
+    });
+    this.bigCd = big.cooldown;
+    this.viewModel.playThrow();
+    this.sfx.whoosh(1);
+    this.cameraRig.kickDip = Math.max(this.cameraRig.kickDip, 0.12);
+    this.stats.bigThrows = (this.stats.bigThrows || 0) + 1;
+    this._handPos.copyFrom(this._throwFrom);
+    this.fx.burst(this._handPos, 10, true);
+    return ball;
+  }
+
+  /** Саппорт кладёт готовый снежок в кучу: свои подходят и берут. */
+  _dropPile(ball) {
+    if (!ball) return null;
+    const p = this.player.position;
+    const yaw = this.cameraRig.yaw;
+    const x = p.x + Math.sin(yaw) * 1.1;
+    const z = p.z + Math.cos(yaw) * 1.1;
+    const pile = this.structures.addPile(x, z, ball, TEAM_ALLY);
+    this.stats.piles = (this.stats.piles || 0) + 1;
+    this.hud.toast('Снежок в куче — свои возьмут', 1400);
+    return pile;
   }
 
   // ------------------------------------------------------------------ таран
@@ -928,11 +1231,74 @@ export class GameSession {
 
   // ------------------------------------------------------------------ impacts
 
+  /**
+   * Щит рыцаря: снежок спереди не проходит. Если щит поднят в момент удара —
+   * снежок отражается обратно в бросавшего.
+   */
+  _shieldBlock(info, target) {
+    const shield = classDef('knight').shield;
+    const isPlayer = target === 'player' || target === null;
+    const blocker = isPlayer ? null : target;
+    const up = isPlayer ? this.shieldUp : !!blocker.shieldUp;
+    if (!up) return false;
+
+    const pos = blocker ? blocker.position : this.player.position;
+    const yaw = isPlayer ? this.cameraRig.yaw : blocker.yaw;
+    const shieldT = isPlayer ? this.shieldT : blocker.shieldT || 0;
+    const team = isPlayer ? TEAM_ALLY : blocker.team;
+    if (!pos) return false;
+
+    const dx = info.position.x - pos.x;
+    const dz = info.position.z - pos.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const facing = (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / dist;
+    if (facing < shield.arc) return false;
+
+    this.fx.burst(info.position, 9, false);
+    this.sfx.hit(true);
+    this.stats.shieldBlocks = (this.stats.shieldBlocks || 0) + 1;
+
+    if (shieldT <= shield.reflectWindow && info.velocity && info.velocity.length() > 1) {
+      const back = info.velocity.clone();
+      back.scaleInPlace(-1 / Math.max(1, info.velocity.length()));
+      back.y = Math.max(0.08, back.y);
+      back.normalize();
+      this.snowballs.throwBall(info.position, back, {
+        kind: info.kind,
+        charge: info.charge,
+        windup: info.windup,
+        damage: (info.damage || 0) * 0.8,
+        radius: info.radius,
+        faction: team,
+        thrower: isPlayer ? 'player' : blocker,
+      });
+      this.stats.reflects = (this.stats.reflects || 0) + 1;
+      if (isPlayer) this.hud.popup('отбил обратно!', 'hit');
+      return true;
+    }
+
+    if (isPlayer) this.hud.popup('щит держит');
+    return true;
+  }
+
   _onImpact(info) {
     const { hud } = this;
 
+    if (info.type === 'brick' && info.collider && info.collider.ref) {
+      const brick = info.collider.ref;
+      const result = this.structures.damageBrick(brick, 1);
+      if (!result.hit) return;
+      hud.hit();
+      this.sfx.hit(true);
+      this.fx.debrisBurst(info.position, 5, 2.5);
+      if (result.broken) hud.popup('кирпич разлетелся');
+      return;
+    }
+
     if (info.type === 'actor') {
       const target = info.target || (info.collider && info.collider.target);
+      // Ледянка: щит гасит снежок, а точный тайминг отправляет его обратно.
+      if (this._shieldBlock(info, target)) return;
       if (target && target !== 'player' && typeof target.takeHit === 'function') {
         if (info.kind === 'loose' || info.damage <= 0) target.blindBy?.(BLIND_TIME);
         else this._damageBot(target, info);

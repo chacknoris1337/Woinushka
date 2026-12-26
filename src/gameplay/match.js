@@ -2,6 +2,8 @@
 // Одна фабрика для игры и для тестов — чтобы состав всегда совпадал.
 
 import { mulberry32 } from '../core/mathutil.js';
+import { CLASS_IDS } from './classes.js';
+import { SKINS } from './skins.js';
 import { SnowBot } from '../entities/snowBot.js';
 import {
   ALLY_BOTS,
@@ -32,6 +34,8 @@ export function createMatchBots(scene, deps = {}) {
   const allyPoints = teamSpawnPoints(rng, ALLY_SPAWN, ALLY_BOTS, 0.4);
   const enemyPoints = teamSpawnPoints(rng, ENEMY_SPAWN, ENEMY_BOTS, 1.1);
   const bots = [];
+  /** Скины бойцам раздаём случайно, классы — по кругу (все пять в бою). */
+  const pickSkin = () => SKINS[Math.floor(rng() * SKINS.length) % SKINS.length].id;
 
   for (let i = 0; i < ALLY_BOTS; i++) {
     bots.push(new SnowBot(scene, {
@@ -46,6 +50,8 @@ export function createMatchBots(scene, deps = {}) {
       seed: 100 + i * 17,
       spawn: allyPoints[i],
       objective: TEAM_GOALS[TEAM_ALLY],
+      classId: CLASS_IDS[i % CLASS_IDS.length],
+      skin: pickSkin(),
     }));
   }
 
@@ -62,6 +68,8 @@ export function createMatchBots(scene, deps = {}) {
       seed: 300 + i * 23,
       spawn: enemyPoints[i],
       objective: TEAM_GOALS[TEAM_ENEMY],
+      classId: CLASS_IDS[(i + 2) % CLASS_IDS.length],
+      skin: pickSkin(),
     }));
   }
 

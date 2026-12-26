@@ -24,7 +24,9 @@ import { SupplyField } from './gameplay/supplies.js';
 import { SnowballSystem } from './gameplay/snowballs.js';
 import { GameSession } from './gameplay/gameSession.js';
 import { createMatchBots } from './gameplay/match.js';
+import { SnowBot } from './entities/snowBot.js';
 import { Hud } from './ui/hud.js';
+import { Menu } from './ui/menu.js';
 import { projectPoint } from './ui/targetMarker.js';
 
 // ---------------------------------------------------------------------------
@@ -45,7 +47,7 @@ const botIntroEl = document.getElementById('botIntro');
 const rosterNoteEl = document.getElementById('rosterNote');
 
 /** Номер сборки. Меняется вместе с public/version.json — по нему ловим кэш. */
-const BUILD = 14;
+const BUILD = 15;
 const botMarkerEl = document.getElementById('botMarker');
 const botMarkerDistEl = document.getElementById('botMarkerDist');
 
@@ -73,7 +75,7 @@ async function checkVersion() {
     const text = document.getElementById('staleText');
     if (text) {
       text.textContent =
-        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой бойцы бегают по всей карте. `
+        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой бойцы играют классами и скинами. `
         + 'Страница обновится сама через несколько секунд.';
     }
     staleBanner.classList.remove('hidden');
@@ -242,6 +244,59 @@ const session = new GameSession({
 });
 
 // ---------------------------------------------------------------------------
+// меню: свой боец в центре, скины и классы слева, старт снизу
+// ---------------------------------------------------------------------------
+
+/** Превью бойца в меню: тот же снежный человечек, что и в бою. */
+let preview = null;
+
+function buildPreview(selection) {
+  preview?.dispose?.();
+  preview = new SnowBot(scene, {
+    supplies,
+    world,
+    snowballs,
+    fx,
+    sfx,
+    team: 'ally',
+    name: 'Ты',
+    seed: 11,
+    spawn: { x: 0, z: 3.8 },
+    classId: selection.classId,
+    skin: selection.skinId,
+  });
+  preview.summon(new Vector3(0, 0, 0), 0, 3.8);
+  preview.greet(999);
+  // Маячок над головой в меню ни к чему: он для боя.
+  preview.beacon?.setEnabled(false);
+}
+
+const menu = new Menu({
+  onStart: (selection) => {
+    menuApply(selection);
+    beginGame();
+  },
+  onChange: (selection) => menuApply(selection),
+});
+
+/** Выбор из меню сразу виден: скин на рукавах, класс — в руках и в HUD. */
+function menuApply(selection) {
+  session.setClass(selection.classId);
+  session.setSkin(selection.skinId);
+  session.inventory.setCapacity(session.classDef.maxSnow);
+  buildPreview(selection);
+  preview?.root?.setEnabled(!session.active);
+}
+
+if (!session.active) {
+  buildPreview(menu.selection);
+  session.setClass(menu.selection.classId);
+  session.setSkin(menu.selection.skinId);
+  // В меню смотрим на своего бойца, а не на свои же рукавицы.
+  viewModel.root?.setEnabled(false);
+}
+
+// ---------------------------------------------------------------------------
 // flow
 // ---------------------------------------------------------------------------
 
@@ -267,7 +322,9 @@ function showBotIntro() {
 
 function beginGame() {
   sfx.init();
-  menuEl.classList.add('hidden');
+  menu.hide();
+  preview?.root?.setEnabled(false);
+  viewModel.root?.setEnabled(true);
   pauseEl.classList.add('hidden');
   session.begin();
   input.requestLock();
@@ -291,7 +348,6 @@ input.onLockLost = pauseGame;
 input.onPauseRequest = pauseGame;
 input.onFallback = () => hud.showLockHint(true);
 
-startBtn.addEventListener('click', beginGame);
 resumeBtn.addEventListener('click', resumeGame);
 restartBtn.addEventListener('click', () => {
   session.reset();
@@ -316,6 +372,7 @@ engine.onContextLostObservable.add(() =>
 // ---------------------------------------------------------------------------
 
 const _markerPoint = new Vector3();
+let menuTime = 0;
 
 /** Маркер над врагом: видно, где он, даже если он далеко или за сугробом. */
 function updateBotMarker() {
@@ -368,11 +425,13 @@ engine.runRenderLoop(() => {
     }
     fx.handSprayUpdate(player.position, player.speed > 7.6);
   } else {
-    // На стартовом экране — медленный осмотр карты; на паузе камера стоит.
+    // На стартовом экране камера чуть покачивается вокруг своего бойца; на паузе стоит.
     const onStartScreen = !menuEl.classList.contains('hidden');
     if (onStartScreen) {
-      cameraRig.yaw += dt * 0.05;
-      cameraRig.pitch = -0.05;
+      menuTime += dt;
+      cameraRig.yaw = Math.sin(menuTime * 0.35) * 0.12;
+      cameraRig.pitch = -0.02;
+      preview?.poseOnly(dt);
     }
     cameraRig.updateLook(dt, null);
     cameraRig.updateTransform(dt, player);

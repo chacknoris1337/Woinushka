@@ -35,6 +35,7 @@ import {
   SCOOP_RATE,
   SNOW_KINDS,
   WINDUP_TIME,
+  kindDamage,
   kindSpeed,
 } from '../gameplay/snowballKinds.js';
 import { terrainHeight } from '../world/terrain.js';
@@ -43,6 +44,8 @@ import {
   TEAM_COLORS,
   TEAM_ENEMY,
 } from '../gameplay/teams.js';
+import { classDef } from '../gameplay/classes.js';
+import { SKINS, skinById } from '../gameplay/skins.js';
 
 /** Сколько снега бот набирает, прежде чем лепить. */
 const SNOW_TARGET = 64;
@@ -109,6 +112,14 @@ export class SnowBot {
     this.name = options.name
       || (this.team === TEAM_ALLY ? 'Боец' : 'Враг');
     this.colors = TEAM_COLORS[this.team];
+    /** Класс: дамагер, саппорт, защитник, строитель или рыцарь. */
+    this.classId = options.classId || 'damager';
+    this.classDef = classDef(this.classId);
+    /** Скин: своя расцветка куртки и шапки. */
+    this.skin = options.skin
+      ? (typeof options.skin === 'string' ? skinById(options.skin) : options.skin)
+      : SKINS[0];
+    this.skinId = this.skin.id;
     /** Дальность поиска цели. */
     this.targetRange = options.targetRange ?? 62;
     /** Куда идти, если врагов рядом нет. */
@@ -123,7 +134,7 @@ export class SnowBot {
     this.controller = new PlayerController();
     this.controller.spawn(this.spawnPoint.x, this.spawnPoint.z);
     this.input = new BotInput();
-    this.inventory = new SnowInventory();
+    this.inventory = new SnowInventory({ maxSnow: this.classDef.maxSnow });
     this.health = new Health(BOT_MAX_HP, { regenRate: 0 });
     this.rng = mulberry32(90210 + (options.seed ?? 0));
     /** Характер: у каждого бойца свой — от осторожного до шального. */
@@ -159,6 +170,13 @@ export class SnowBot {
     this.targetRange = options.targetRange ?? 96;
     this.burstLeft = 0;
     this.trickT = 0;
+    /** Щит рыцаря: поднят и сколько держится. */
+    this.shieldUp = false;
+    this.shieldT = 0;
+    this.brickCd = 0;
+    this.waterCd = 0;
+    /** Постройки: кирпичи и кучи снежков (ставит сессия). */
+    this.structures = options.structures || null;
 
     this.yaw = Math.PI;
     this.yawGoal = this.yaw;
@@ -189,6 +207,13 @@ export class SnowBot {
     this.activity = 'осматривается';
 
     this.stats = {
+      bricks: 0,
+      piles: 0,
+      bigBalls: 0,
+      frozenBricks: 0,
+      shieldBlocks: 0,
+      classId: this.classId,
+      skinId: this.skinId,
       throws: 0, packs: 0, kicks: 0, iceTaken: 0, stoneTaken: 0,
       iceBalls: 0, stoneBalls: 0, loose: 0, knocks: 0, falls: 0, kills: 0, deaths: 0,
     };
@@ -284,6 +309,86 @@ export class SnowBot {
 
   // ------------------------------------------------------------------ вид
 
+  /** Инструмент класса в правой руке: видно, кто перед тобой. */
+  _buildClassProp(parts) {
+    const tool = this.classDef.tool;
+    if (!tool) return;
+    const scene = this.scene;
+    const mat = (name, hex) => {
+      const m = new StandardMaterial(`botTool${name}_${this.team}`, scene);
+      m.diffuseColor = Color3.FromHexString(hex);
+      m.emissiveColor = Color3.FromHexString(hex).scale(0.22);
+      m.specularColor = new Color3(0.5, 0.55, 0.62);
+      return m;
+    };
+    let mesh = null;
+    if (tool === 'bucket') {
+      mesh = MeshBuilder.CreateCylinder(
+        `fighterBucket_${this.team}`,
+        { diameterTop: 0.3, diameterBottom: 0.22, height: 0.26, tessellation: 10 },
+        scene,
+      );
+      mesh.material = mat('Bucket', '#9aa7b8');
+      mesh.position.set(0, -0.12, 0.04);
+    } else if (tool === 'water') {
+      mesh = MeshBuilder.CreateBox(
+        `fighterPistol_${this.team}`,
+        { width: 0.1, height: 0.14, depth: 0.34 },
+        scene,
+      );
+      mesh.material = mat('Pistol', '#3aa8c8');
+      mesh.position.set(0, -0.06, 0.16);
+    } else if (tool === 'bricks') {
+      mesh = MeshBuilder.CreateBox(
+        `fighterBrick_${this.team}`,
+        { width: 0.28, height: 0.14, depth: 0.16 },
+        scene,
+      );
+      mesh.material = mat('Brick', '#eef4fb');
+      mesh.position.set(0, -0.04, 0.08);
+    } else if (tool === 'shield') {
+      mesh = MeshBuilder.CreateBox(
+        `fighterSled_${this.team}`,
+        { width: 0.44, height: 0.54, depth: 0.06 },
+        scene,
+      );
+      mesh.material = mat('Sled', '#8a8f9a');
+      mesh.position.set(0, -0.04, 0.2);
+      mesh.rotation.x = 0.25;
+    }
+    if (!mesh) return;
+    mesh.isPickable = false;
+    mesh.parent = this.handR;
+    this.classProp = mesh;
+    parts.push(mesh);
+  }
+
+  /** Поза для меню: дышит, машет, никуда не идёт. */
+  poseOnly(dt) {
+    this.time += dt;
+    this.greetT = 999;
+    this._animate(dt);
+  }
+
+  /** Убрать бойца со сцены (пересборка превью в меню). */
+  dispose() {
+    this.health.hp = 0;
+    for (const mesh of this.meshes || []) {
+      try {
+        mesh.dispose();
+      } catch {
+        /* уже убрали */
+      }
+    }
+    this.meshes = [];
+    this.detailMeshes = [];
+    try {
+      this.root?.dispose(false, true);
+    } catch {
+      /* уже убрали */
+    }
+  }
+
   _build(shadow) {
     const scene = this.scene;
     const root = new TransformNode(`fighterRoot_${this.team}`, scene);
@@ -292,21 +397,22 @@ export class SnowBot {
     this.root = root;
     this.body = body;
 
-    // Человек в зимней одежде: куртка цвета команды, тёмные штаны и шапка.
+    // Человек в зимней одежде: куртка и шапка из скина, тёмные штаны.
+    const skin = this.skin || SKINS[0];
     const jacket = new StandardMaterial(`botJacketMat_${this.team}`, scene);
-    jacket.diffuseColor = Color3.FromHexString(this.colors.scarf);
-    jacket.emissiveColor = Color3.FromHexString(this.colors.scarf).scale(0.16);
+    jacket.diffuseColor = Color3.FromHexString(skin.jacket);
+    jacket.emissiveColor = Color3.FromHexString(skin.jacket).scale(0.16);
     jacket.specularColor = new Color3(0.22, 0.25, 0.3);
     jacket.specularPower = 26;
 
     const accent = new StandardMaterial(`botAccentMat_${this.team}`, scene);
-    accent.diffuseColor = Color3.FromHexString(this.colors.beacon);
-    accent.emissiveColor = Color3.FromHexString(this.colors.beacon).scale(0.3);
+    accent.diffuseColor = Color3.FromHexString(skin.accent);
+    accent.emissiveColor = Color3.FromHexString(skin.accent).scale(0.3);
     accent.specularColor = new Color3(0.3, 0.32, 0.36);
 
     const hatMat = new StandardMaterial(`botHatMat_${this.team}`, scene);
-    hatMat.diffuseColor = Color3.FromHexString(this.colors.scarf).scale(0.72);
-    hatMat.emissiveColor = Color3.FromHexString(this.colors.scarf).scale(0.1);
+    hatMat.diffuseColor = Color3.FromHexString(skin.hat);
+    hatMat.emissiveColor = Color3.FromHexString(skin.hat).scale(0.14);
     hatMat.specularColor = new Color3(0.35, 0.4, 0.48);
 
     const pantsMat = new StandardMaterial(`botPantsMat_${this.team}`, scene);
@@ -456,6 +562,8 @@ export class SnowBot {
     this.ballMesh.parent = this.handR;
     this.ballMesh.setEnabled(false);
     parts.push(this.ballMesh);
+
+    this._buildClassProp(parts);
 
     this.meshes = parts;
     this.detailMeshes = detail;
@@ -800,6 +908,9 @@ export class SnowBot {
     // План при этом не сбрасывается — после шага в сторону боец продолжит с того же места.
     if (this._runDodge(dt)) return;
 
+    // Инструмент класса: щит, кирпичи, вода, куча — у каждого своё.
+    this._useClassTool(dt);
+
     // Горсть снега в лицо — когда враг подошёл совсем близко.
     if (
       !this.inventory.hasBall &&
@@ -835,6 +946,7 @@ export class SnowBot {
     }
 
     if (!this.goal) {
+      this._takePile();
       this.goal = this._chooseGoal(dist, canFight);
       this.goalTime = 0;
     }
@@ -1166,6 +1278,106 @@ export class SnowBot {
     return true;
   }
 
+  // ------------------------------------------------------------------ класс
+
+  /** Что класс делает помимо снежков: щит, кирпичи, вода, куча. */
+  _useClassTool(dt) {
+    this.brickCd = Math.max(0, this.brickCd - dt);
+    this.waterCd = Math.max(0, this.waterCd - dt);
+    const tool = this.classDef.tool;
+
+    if (tool === 'shield') {
+      const threat = this.threat;
+      const close = Boolean(threat && threat.t < 1.1);
+      const brave = this.style.aggression > 0.5 && this._targetPos;
+      if (close || (brave && this.rng() < dt * 0.25)) {
+        if (!this.shieldUp) {
+          this.shieldUp = true;
+          this.shieldT = 0;
+        }
+        this.shieldT += dt;
+        this.activity = 'держит ледянку';
+      } else if (this.shieldUp) {
+        this.shieldUp = false;
+        this.shieldT = 0;
+      }
+      return;
+    }
+    if (this.shieldUp) {
+      this.shieldUp = false;
+      this.shieldT = 0;
+    }
+
+    if (tool === 'bricks' && this.structures) {
+      const hurt = this.health.hp < BOT_MAX_HP * 0.8;
+      const underFire = this.threat && this.threat.t < 1.6;
+      if ((hurt || underFire) && this.brickCd <= 0 && this.inventory.snow >= 20 && this.rng() < dt * 1.6) {
+        const ahead = 2.2;
+        const p = this.controller.position;
+        const brick = this.structures.placeBrick(
+          p.x + Math.sin(this.yaw) * ahead,
+          p.z + Math.cos(this.yaw) * ahead,
+          this.yaw,
+          this.team,
+        );
+        if (brick) {
+          this.inventory.spend(20);
+          this.brickCd = 1.6 + this.rng() * 2.4;
+          this.stats.bricks++;
+          this.activity = 'ставит кирпич';
+          if (this.sfx) this.sfx.pack();
+        }
+      }
+      return;
+    }
+
+    if (tool === 'water' && this.structures && this.waterCd <= 0) {
+      // Саппорт подмораживает свои кирпичи, чтобы стена держалась дольше.
+      const p = this.controller.position;
+      for (const brick of this.structures.bricks) {
+        if (brick.team !== this.team || brick.frozen) continue;
+        if (Math.hypot(brick.x - p.x, brick.z - p.z) > 7) continue;
+        if (this.structures.freezeBrick(brick)) {
+          this.stats.frozenBricks++;
+          this.waterCd = 2.5 + this.rng() * 2;
+          this.activity = 'морозит кирпич';
+        }
+        break;
+      }
+    }
+  }
+
+  /** Положить снежок в кучу (саппорт). */
+  _dropPile(ball) {
+    if (!this.structures || !ball) return null;
+    const p = this.controller.position;
+    // Куча на каждом шагу не нужна: рядом уже есть — снежок просто уходит в снег.
+    if (this.structures.pileNear(p, 5, this.team)) return null;
+    if (this.rng() > 0.65) return null;
+    const pile = this.structures.addPile(
+      p.x + Math.sin(this.yaw) * 0.9,
+      p.z + Math.cos(this.yaw) * 0.9,
+      ball,
+      this.team,
+    );
+    this.stats.piles = (this.stats.piles || 0) + 1;
+    this.activity = 'складывает снежки в кучу';
+    return pile;
+  }
+
+  /** Взять готовый снежок из кучи, если руки пусты. */
+  _takePile() {
+    if (!this.structures || this.inventory.item || this.inventory.hasBall) return false;
+    const p = this.controller.position;
+    const pile = this.structures.pileNear(p, 3.2, this.team);
+    if (!pile) return false;
+    const ball = this.structures.takePile(pile);
+    if (!ball) return false;
+    this.inventory.makeBall(ball.kind || 'plain', ball.pack ?? 0.8);
+    this.activity = 'берёт снежок из кучи';
+    return true;
+  }
+
   _goalPack(dt) {
     const inv = this.inventory;
     if (!inv.canPack() || inv.maxCharge() < 0.05) return true;
@@ -1199,6 +1411,15 @@ export class SnowBot {
     const kind = inv.kind();
     inv.spend(inv.cost(charge));
     if (kind !== 'plain') inv.takeItem();
+    // Саппорт не бросает: снежок ложится в кучу, свои возьмут.
+    if (!this.classDef.canThrow) {
+      this._dropPile({ kind, pack: charge });
+      this.stats.packs++;
+      this.charge = 0;
+      if (this.sfx) this.sfx.pack();
+      this._burst(1.4, 3, false);
+      return;
+    }
     inv.makeBall(kind, charge);
     this.stats.packs++;
     if (kind === 'ice') this.stats.iceBalls++;
@@ -1249,17 +1470,32 @@ export class SnowBot {
   _releaseThrow(sloppy = false) {
     const ball = this.inventory.takeBall();
     if (!ball) return;
+    if (!this.classDef.canThrow) {
+      this._dropPile(ball);
+      return;
+    }
     const origin = this._handOrigin().clone();
     const dir = this._aimAt(this.target, ball.kind, origin);
+    const bigDef = this.classDef.bigBall;
+    const big = bigDef && this.rng() < 0.32 && this.inventory.snow >= 25;
     if (this.snowballs) {
       this.snowballs.throwBall(origin, dir, {
         kind: ball.kind,
-        charge: ball.pack,
+        charge: big ? 1 : ball.pack,
         windup: this.windup,
         spread: sloppy ? 0.085 : 0.035,
         faction: this.team,
         thrower: this,
+        damage: big
+          ? bigDef.damage
+          : kindDamage(ball.kind, ball.pack) * (this.classDef.damageMult || 1),
+        radius: big ? bigDef.radius : undefined,
+        speed: big ? bigDef.speed : undefined,
       });
+      if (big) {
+        this.inventory.spend(25);
+        this.stats.bigBalls++;
+      }
     }
     if (this.sfx) this.sfx.whoosh(0.4 + this.windup * 0.5);
     this.throwAnimT = 0.3;

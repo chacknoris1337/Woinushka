@@ -1,5 +1,12 @@
 import { SNOW_KINDS } from '../gameplay/snowballKinds.js';
 
+const TOOL_HINT = {
+  water: 'водяной пистолет',
+  bucket: 'большой ком',
+  bricks: 'кирпич',
+  shield: 'щит-ледянка',
+};
+
 const ITEM_UI = {
   ice: { name: 'Осколок льда', hint: 'ЛКМ — облепить снежок' },
   stone: { name: 'Камешек', hint: 'ЛКМ — облепить снегом' },
@@ -33,6 +40,9 @@ export class Hud {
 
     this.snowFill = el('snowFill');
     this.snowValue = el('snowValue');
+    this.snowMax = el('snowMax');
+    this.classTag = el('classTag');
+    this.toolHint = el('toolHint');
     this.ballCount = el('ballCount');
     this.loadMark = el('loadMark');
     this.snowHint = el('snowHint');
@@ -93,6 +103,17 @@ export class Hud {
 
   hide() {
     this.root?.classList.add('hidden');
+  }
+
+  /** Класс и скин игрока: ёмкость снега, подпись класса, подсказка про R. */
+  setClass(def, skin) {
+    if (!def) return;
+    if (this.snowMax) this.snowMax.textContent = String(def.maxSnow);
+    if (this.classTag) this.classTag.textContent = def.name.toLowerCase();
+    if (this.toolHint) {
+      this.toolHint.textContent = TOOL_HINT[def.tool] || 'инструмента нет';
+    }
+    if (skin && this.snowFill) this.snowFill.style.background = `linear-gradient(90deg, ${skin.accent}, #f4fcff)`;
   }
 
   setSnow(snow, balls, scooping, nearMound, hasBall = false) {
