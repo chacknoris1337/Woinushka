@@ -26,6 +26,8 @@ import {
   KICK_COOLDOWN,
   KICK_DAMAGE,
   KICK_RANGE,
+  KNOCK_COOLDOWN,
+  KNOCK_TIME,
 } from '../gameplay/combat.js';
 import {
   ITEM_SNOW,
@@ -55,7 +57,7 @@ const CLOSE_RANGE = 8;
 /** Сколько снега уходит на горсть в лицо. */
 const LOOSE_SNOW = 5;
 /** Пауза между попытками добыть лёд. */
-const ITEM_COOLDOWN = 9;
+const ITEM_COOLDOWN = 11;
 
 const SPAWN = { x: 1, z: 3.4 };
 
@@ -148,6 +150,13 @@ export class SnowBot {
     this.idleT = 0;
     this.tauntT = 0;
     this.hopCd = 0.4 + this.rng() * 2.6;
+    /** Сбит с ног тараном: лежит и встаёт. */
+    this.knockT = 0;
+    this.knockCd = 0;
+    /** Точка, куда боец рыщет по карте. */
+    this.roamPoint = null;
+    /** Дальность, с которой замечает врагов: поле большое, глазастый. */
+    this.targetRange = options.targetRange ?? 96;
     this.burstLeft = 0;
     this.trickT = 0;
 
@@ -179,7 +188,10 @@ export class SnowBot {
     /** Что бот делает — подпись для HUD. */
     this.activity = 'осматривается';
 
-    this.stats = { throws: 0, packs: 0, kicks: 0, iceTaken: 0, loose: 0, kills: 0, deaths: 0 };
+    this.stats = {
+      throws: 0, packs: 0, kicks: 0, iceTaken: 0, stoneTaken: 0,
+      iceBalls: 0, stoneBalls: 0, loose: 0, knocks: 0, falls: 0, kills: 0, deaths: 0,
+    };
 
     this._targetPos = null;
     this._hand = new Vector3();
@@ -526,6 +538,36 @@ export class SnowBot {
     this._burst(1.0, 18, false);
   }
 
+  /**
+   * Сбит с ног тараном. Возвращает false, если уже лежит или только встал.
+   * Толчок назад — тот же, что у игрока: отлетает и падает.
+   */
+  knockBy(fromX, fromZ, seconds = KNOCK_TIME) {
+    if (!this.health.alive || this.knockT > 0 || this.knockCd > 0) return false;
+    this.knockT = seconds;
+    this.knockCd = KNOCK_COOLDOWN;
+    this.activity = 'сбит с ног';
+    this.goal = null;
+    this.maneuver = null;
+    this.charge = 0;
+    this.windup = 0;
+    this.scoopPose = false;
+    this.stats.falls++;
+    this.input.reset();
+
+    const p = this.controller.position;
+    const dx = p.x - fromX;
+    const dz = p.z - fromZ;
+    const d = Math.hypot(dx, dz) || 1;
+    this.controller.velocity.x = (dx / d) * 5.5;
+    this.controller.velocity.z = (dz / d) * 5.5;
+    this.controller.velocity.y = Math.max(this.controller.velocity.y, 2.1);
+    this.controller.onGround = false;
+    if (this.sfx) this.sfx.hit(false);
+    this._burst(0.9, 8, false);
+    return true;
+  }
+
   /** Снег в лицо: прицел плывёт, точность падает. */
   blindBy(seconds = 1.5) {
     this.blindT = Math.max(this.blindT, seconds);
@@ -600,6 +642,8 @@ export class SnowBot {
     this.hopCd = Math.max(0, this.hopCd - dt);
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.trickT = Math.max(0, this.trickT - dt);
+    this.knockT = Math.max(0, this.knockT - dt);
+    this.knockCd = Math.max(0, this.knockCd - dt);
 
     if (!this.health.alive) {
       this.respawnT = Math.max(0, this.respawnT - dt);
@@ -611,6 +655,16 @@ export class SnowBot {
     }
 
     this.itemCooldown = Math.max(0, this.itemCooldown - dt);
+
+    // Сбит с ног: лежит, встаёт сам, ничего не делает.
+    if (this.knockT > 0) {
+      this._clearMove();
+      this.controller.load = this.inventory.load;
+      this.controller.actionSlow = 0.5;
+      this.controller.update(dt, this.input, this.yaw, this.world);
+      this._animate(dt);
+      return;
+    }
 
     const list = Array.isArray(targets) ? targets : targets ? [targets] : [];
     this.pickTarget(list);
@@ -680,13 +734,13 @@ export class SnowBot {
     const p = this.controller.position;
     const chestY = p.y + 1.3;
     let best = null;
-    let bestT = 1.2;
+    let bestT = 1.4;
     for (const ball of threats) {
       if (!ball || !ball.position) continue;
       if (ball.faction === this.team) continue;
       const dx = ball.position.x - p.x;
       const dz = ball.position.z - p.z;
-      if (Math.hypot(dx, dz) > 18) continue;
+      if (Math.hypot(dx, dz) > 26) continue;
       const vx = ball.vel ? ball.vel.x : 0;
       const vz = ball.vel ? ball.vel.z : 0;
       const vv = vx * vx + vz * vz;
@@ -698,7 +752,7 @@ export class SnowBot {
       const cx = dx + vx * t;
       const cz = dz + vz * t;
       const cy = ball.position.y + (ball.vel ? ball.vel.y : 0) * t - chestY;
-      if (Math.hypot(cx, cz, cy) > 1.6) continue; // пролетит рядом
+      if (Math.hypot(cx, cz, cy) > 2.2) continue; // пролетит рядом
       // Знак показывает, с какой стороны летит снежок.
       best = { t, side: Math.sign(vx * dz - vz * dx) || 1 };
       bestT = t;
@@ -724,7 +778,7 @@ export class SnowBot {
     if (!this.threat || this.dodgeCd > 0) return false;
     const skill = this.style.dodge * (this.blindT > 0 ? 0.45 : 1);
     if (this.rng() > 0.25 + skill * 0.7) return false;
-    if (this.threat.t > 0.7) return false;
+    if (this.threat.t > 0.85) return false;
     this.dodgeT = 0.24 + this.rng() * 0.3;
     this.dodgeDir = this.threat.side >= 0 ? 1 : -1;
     this.dodgeCd = 0.45 + this.rng() * 0.85;
@@ -774,6 +828,12 @@ export class SnowBot {
       return;
     }
 
+    // Рядом враг — рыскание в сторону, в бой.
+    if (this.goal && this.goal.type === 'roam' && this._targetPos && dist < 34) {
+      this.goal = null;
+      this.roamPoint = null;
+    }
+
     if (!this.goal) {
       this.goal = this._chooseGoal(dist, canFight);
       this.goalTime = 0;
@@ -803,10 +863,18 @@ export class SnowBot {
     }
 
     // Иногда боец просто тормозит, крутит головой или дразнится.
-    if (!inv.hasBall && this.rng() < 0.1 * this.style.chaos) {
-      this.idleT = 0.35 + this.rng() * 1.1;
+    if (!inv.hasBall && this.rng() < 0.06 * this.style.chaos) {
+      this.idleT = 0.3 + this.rng() * 0.8;
       this.tauntT = this.rng() < 0.35 ? 0.5 + this.rng() * 0.7 : 0;
       return { type: 'idle' };
+    }
+
+    // Фланговый заход: иногда боец уходит в сторону и появляется с другой стороны.
+    if (
+      canFight && !inv.hasBall && this.stats.throws > 0 &&
+      this.rng() < 0.11 * this.style.chaos
+    ) {
+      return { type: 'roam' };
     }
 
     // Рывок в сторону после броска: не стоять на месте под ответным огнём.
@@ -814,17 +882,39 @@ export class SnowBot {
 
     if (inv.hasBall) return { type: 'throw' };
 
-    // Врага не видно или он далеко — сначала сближение с ним.
+    // Таран: разбежаться и снести с ног. Наглые делают это чаще.
+    if (canFight && dist > 2.5 && dist < 20 && this.rng() < 0.22 * this.style.aggression) {
+      return { type: 'charge' };
+    }
+
+    // Врага не видно — не стоим у своей точки, а рыщем по карте
+    // (иногда целенаправленно за льдом).
+    if (!this._targetPos) {
+      if (this.itemCooldown <= 0 && this.rng() < 0.3 * this.style.greed) {
+        const slab = this._nearestSlab(60);
+        if (slab) return { type: 'roam', slab };
+      }
+      return { type: 'roam' };
+    }
+
+    // Враг далеко — сближаемся бегом, по дороге петляя.
     if (dist > 42) return { type: 'approach' };
 
-    // Сначала подбирает то, что уже лежит рядом (осколок льда или камешек),
-    // и только потом идёт ломать новую глыбу.
-    if (canFight && !inv.item) {
-      const near = this._nearestItem(16);
-      if (near && this.rng() < 0.55 + this.style.aggression * 0.35) return { type: 'item', item: near };
+    // Что лежит под ногами — подбирает всегда, даже в бою: два шага.
+    const rightHere = !inv.item ? this._nearestItem(7) : null;
+    if (rightHere) return { type: 'item', item: rightHere };
+
+    // За материалом ходит, когда враг не под самым носом: в упор — сначала бой.
+    if (!inv.item && dist > 14) {
+      const near = this._nearestItem(22);
+      if (near && this.rng() < 0.9) return { type: 'item', item: near };
       if (this.itemCooldown <= 0) {
-        const slab = this._nearestSlab(30);
-        if (slab && this.rng() < 0.4 + this.style.greed * 0.5) return { type: 'kick', slab };
+        const slab = this._nearestSlab(26);
+        if (slab && this.rng() < 0.85) return { type: 'kick', slab };
+        if (inv.snow < 10) {
+          const far = this._nearestSlab(55);
+          if (far) return { type: 'roam', slab: far };
+        }
       }
     }
 
@@ -854,6 +944,10 @@ export class SnowBot {
         return this._goalThrow(dt, dist);
       case 'maneuver':
         return this._goalManeuver(dt);
+      case 'roam':
+        return this._goalRoam(goal, dt);
+      case 'charge':
+        return this._goalCharge(dt);
       case 'retreat':
         return this._goalRetreat(dt);
       case 'idle':
@@ -861,6 +955,57 @@ export class SnowBot {
       default:
         return true;
     }
+  }
+
+  /** Рыскание по карте: своя точка у каждого захода, без привязки к старту. */
+  _pickRoamPoint(slab = null) {
+    if (slab) return { x: slab.x, z: slab.z, slab };
+    // Свои идут навстречу врагам, враги — навстречу своим: поле делится по z.
+    const toward = this.team === TEAM_ENEMY ? -1 : 1;
+    const z = toward > 0
+      ? -10 + this.rng() * 85
+      : 55 - this.rng() * 85;
+    const x = (this.rng() - 0.5) * 150;
+    return { x, z };
+  }
+
+  _goalRoam(goal, dt) {
+    if (!this.roamPoint) this.roamPoint = this._pickRoamPoint(goal.slab);
+    const rp = this.roamPoint;
+    this.activity = rp.slab ? 'идёт за льдом' : 'рыщет по полю';
+    if (this.goalTime > 18) {
+      this.roamPoint = null;
+      return true;
+    }
+    const p = this.controller.position;
+    const left = Math.hypot(rp.x - p.x, rp.z - p.z);
+    if (left < 2.5) {
+      this.roamPoint = null;
+      // Пришёл к глыбе — значит следующий шаг «ломать лёд».
+      if (rp.slab && rp.slab.alive) {
+        this.goal = { type: 'kick', slab: rp.slab };
+        this.goalTime = 0;
+        return false;
+      }
+      return true;
+    }
+    // Бежит, а не плетётся: до точки бывает далеко.
+    this._moveTo(rp.x, rp.z, dt, 2.5, true);
+    if (this.rng() < dt * 0.25) this._hop();
+    return false;
+  }
+
+  /** Таран: разбежаться и врезаться в врага на полной скорости. */
+  _goalCharge(dt) {
+    const tp = this._targetPos;
+    if (!tp) return true;
+    this.activity = 'идёт на таран';
+    if (this.goalTime > 2.2) return true;
+    const p = this.controller.position;
+    const d = Math.hypot(tp.x - p.x, tp.z - p.z);
+    if (d < 0.7) return true;
+    this._moveTo(tp.x, tp.z, dt, 0.6, true);
+    return false;
   }
 
   /** Рывок в сторону: короткая пробежка, иногда с подскоком. */
@@ -912,8 +1057,7 @@ export class SnowBot {
     const len = Math.hypot(dx, dz) || 1;
     const amp = 1.6 + this.style.mobility * 4.2;
     const wobble = Math.sin(this.time * (1.1 + this.style.chaos * 1.4) + this.strafeDir) * amp;
-    const sprint = this.style.mobility > 0.55 || this.rng() < 0.4;
-    this._moveTo(dest.x + (-dz / len) * wobble, dest.z + (dx / len) * wobble, dt, 4, sprint);
+    this._moveTo(dest.x + (-dz / len) * wobble, dest.z + (dx / len) * wobble, dt, 4, true);
     if (this.rng() < dt * 0.15) this._hop();
     return false;
   }
@@ -1015,6 +1159,7 @@ export class SnowBot {
     if (!kind) return true;
     this.inventory.setItem(kind);
     if (kind === 'ice') this.stats.iceTaken++;
+    else this.stats.stoneTaken++;
     this.itemCooldown = ITEM_COOLDOWN;
     this.activity = kind === 'ice' ? 'взял осколок льда' : 'взял камешек';
     if (this.sfx) this.sfx.respawn();
@@ -1056,6 +1201,8 @@ export class SnowBot {
     if (kind !== 'plain') inv.takeItem();
     inv.makeBall(kind, charge);
     this.stats.packs++;
+    if (kind === 'ice') this.stats.iceBalls++;
+    if (kind === 'stone') this.stats.stoneBalls++;
     this.charge = 0;
     if (this.sfx) this.sfx.pack();
     this._burst(1.45, Math.round(3 + charge * 4), false);
@@ -1118,6 +1265,8 @@ export class SnowBot {
     this.throwAnimT = 0.3;
     this.throwCd = (1.1 + this.rng() * 1.5) / Math.max(0.6, this.style.tempo);
     this.stats.throws++;
+    if (ball.kind === 'ice') this.stats.iceThrows = (this.stats.iceThrows || 0) + 1;
+    if (ball.kind === 'stone') this.stats.stoneThrows = (this.stats.stoneThrows || 0) + 1;
     this.windup = 0;
     this._burst(1.4, 5, false);
 
@@ -1225,7 +1374,7 @@ export class SnowBot {
     }
     this.yawGoal = Math.atan2(dx, dz) + this.detour;
     this.input.set('KeyW', true);
-    this.input.set('ShiftLeft', Boolean(sprint) && d > 5);
+    this.input.set('ShiftLeft', Boolean(sprint) && d > 2.5);
     return d;
   }
 
@@ -1313,7 +1462,14 @@ export class SnowBot {
       const bob = Math.abs(Math.sin(this.walkPhase)) * 0.05 * walk;
       this.body.position.y = damp(this.body.position.y, bob, 14, dt);
       this.body.rotation.z = damp(this.body.rotation.z, -this.controller.strafe * 0.05, 8, dt);
-      this.body.rotation.x = damp(this.body.rotation.x, this.health.hurtT * 0.4, 10, dt);
+      const knocked = this.knockT > 0;
+      this.body.rotation.x = damp(
+        this.body.rotation.x,
+        knocked ? -1.25 : this.health.hurtT * 0.4,
+        knocked ? 12 : 10,
+        dt,
+      );
+      this.body.position.y = damp(this.body.position.y, knocked ? 0.08 : bob, 12, dt);
       this.fallT = Math.max(0, this.fallT - dt * 3);
       if (this.body.isEnabled && !this.body.isEnabled()) this.body.setEnabled(true);
     } else {
@@ -1357,6 +1513,9 @@ export class SnowBot {
     this.throwCd = 0;
     this.looseT = 0;
     this.itemCooldown = 0;
+    this.knockT = 0;
+    this.knockCd = 0;
+    this.roamPoint = null;
     this.respawnT = 0;
     this.deadT = 0;
     this.fallT = 0;

@@ -11,6 +11,7 @@ import {
   kindRadius,
   kindSpeed,
 } from './snowballKinds.js';
+import { mulberry32 } from '../core/mathutil.js';
 import { PLAY_RADIUS, terrainHeight } from '../world/terrain.js';
 
 const POOL_SIZE = 72;
@@ -98,6 +99,8 @@ export class SnowballSystem {
       });
     }
 
+    /** Разброс броска из своего генератора: тесты и матчи повторяемы. */
+    this.rng = mulberry32(424242);
     this._buildPreview();
     this._tmp = new Vector3();
     this._tmp2 = new Vector3();
@@ -187,13 +190,13 @@ export class SnowballSystem {
     slot.life = 7;
     slot.vel.copyFrom(direction);
     if (spread > 0) {
-      slot.vel.x += (Math.random() - 0.5) * spread;
-      slot.vel.y += (Math.random() - 0.5) * spread * 0.5;
-      slot.vel.z += (Math.random() - 0.5) * spread;
+      slot.vel.x += (this.rng() - 0.5) * spread;
+      slot.vel.y += (this.rng() - 0.5) * spread * 0.5;
+      slot.vel.z += (this.rng() - 0.5) * spread;
       slot.vel.normalize();
     }
     slot.vel.scaleInPlace(speed);
-    slot.spin.set(Math.random() * 9, Math.random() * 9, Math.random() * 9);
+    slot.spin.set(this.rng() * 9, this.rng() * 9, this.rng() * 9);
 
     slot.mesh.material = this.materials[kind];
     slot.mesh.scaling.setAll(radius * 2);

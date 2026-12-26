@@ -6,10 +6,15 @@ import { angleDelta } from '../core/mathutil.js';
 import { TEAM_ALLY, TEAM_ENEMY } from './teams.js';
 import {
   BLIND_TIME,
+  BODY_REACH,
   KICK_ARC,
   KICK_COOLDOWN,
   KICK_DAMAGE,
   KICK_RANGE,
+  KNOCK_COOLDOWN,
+  KNOCK_SPEED,
+  KNOCK_STUMBLE,
+  KNOCK_TIME,
   PLAYER_DOWN_TIME,
   PLAYER_MAX_HP,
   PLAYER_REGEN_DELAY,
@@ -90,6 +95,9 @@ export class GameSession {
     });
     this.downed = false;
     this.downT = 0;
+    /** Сбит с ног тараном: лежит, не слушается клавиш. */
+    this.knockT = 0;
+    this.knockCd = 0;
 
     this.active = false;
     /** 'idle' | 'scoop' | 'pack' | 'windup' */
@@ -174,6 +182,9 @@ export class GameSession {
     this.health.reset();
     this.downed = false;
     this.downT = 0;
+    this.knockT = 0;
+    this.knockCd = 0;
+    if (this.cameraRig) this.cameraRig.knockRoll = 0;
     for (const b of this.bots) b.reset();
     this.score[TEAM_ALLY] = 0;
     this.score[TEAM_ENEMY] = 0;
@@ -206,13 +217,23 @@ export class GameSession {
       this.downT = Math.max(0, this.downT - dt);
       if (this.downT <= 0) this._revivePlayer();
     }
-    const input = this.downed ? NULL_INPUT : this.input;
+
+    // Таран: пока лежишь, управление не работает, камера заваливается набок.
+    this.knockT = Math.max(0, this.knockT - dt);
+    this.knockCd = Math.max(0, this.knockCd - dt);
+    if (this.knockT <= 0 && cameraRig.knockRoll) cameraRig.knockRoll = 0;
+    const staggered = this.downed || this.knockT > 0;
+    const input = staggered ? NULL_INPUT : this.input;
+    // Пока лежишь, накопленный поворот мыши сбрасываем: вставать с рывком камеры глупо.
+    if (staggered) this.input.takeLook();
 
     cameraRig.updateLook(dt, input);
 
     player.load = inventory.load;
     player.actionSlow = this.downed
       ? 0.25
+      : this.knockT > 0
+        ? 0.35
       : this.mode === 'scoop'
         ? 0.7
         : this.mode === 'pack'
@@ -223,7 +244,7 @@ export class GameSession {
     player.update(dt, input, cameraRig.yaw, this.world);
     cameraRig.updateTransform(dt, player);
 
-    if (this.downed) {
+    if (staggered) {
       this.mode = 'idle';
       this.charge = 0;
       this.windup = 0;
@@ -250,6 +271,7 @@ export class GameSession {
 
     this._computeAim();
     this._updateBots(dt);
+    this._bodyChecks();
 
     this.snowballs.update(dt, this.world, this._targets());
 
@@ -720,6 +742,101 @@ export class GameSession {
       ally: { alive: allyAlive, total: allyBots + 1, score: this.score[TEAM_ALLY] },
       enemy: { alive: enemyAlive, total: enemyBots, score: this.score[TEAM_ENEMY] },
     };
+  }
+
+  // ------------------------------------------------------------------ таран
+
+  /**
+   * Корпусом: разбежался и врезался — тот, кто медленнее, падает.
+   * При почти равных скоростях с ног валятся оба.
+   */
+  _bodyChecks() {
+    const player = this.player;
+    if (!this.downed && this.health.alive && this.knockT <= 0) {
+      const p = player.position;
+      for (const bot of this.bots) {
+        if (!bot.alive || bot.knockT > 0) continue;
+        const hit = this._clash(player.velocity, p, bot.controller.velocity, bot.position);
+        if (!hit) continue;
+        const playerSpeed = Math.hypot(player.velocity.x, player.velocity.z);
+        const botSpeed = Math.hypot(bot.controller.velocity.x, bot.controller.velocity.z);
+        if (playerSpeed >= botSpeed) {
+          if (bot.knockBy(p.x, p.z, KNOCK_TIME)) {
+            this.stats.knocks = (this.stats.knocks || 0) + 1;
+            this.hud.popup(`${bot.name} сбит с ног`, 'hit');
+            this.hud.toast(`Ты сбил ${bot.name} с ног`, 1600);
+            this.sfx.hit(true);
+            this.cameraRig.kickDip = Math.max(this.cameraRig.kickDip, 0.14);
+            if (playerSpeed - botSpeed < 0.9) this._knockPlayer(bot.position.x, bot.position.z, KNOCK_STUMBLE);
+          }
+        } else if (this._knockPlayer(bot.position.x, bot.position.z, KNOCK_TIME)) {
+          bot.stats.knocks = (bot.stats.knocks || 0) + 1;
+        }
+        break;
+      }
+    }
+
+    // Бойцы против бойцов: та же физика, без поблажек.
+    const bots = this.bots;
+    for (let i = 0; i < bots.length; i++) {
+      const a = bots[i];
+      if (!a.alive || a.knockT > 0) continue;
+      for (let j = i + 1; j < bots.length; j++) {
+        const b = bots[j];
+        if (!b.alive || b.knockT > 0 || b.team === a.team) continue;
+        if (!this._clash(a.controller.velocity, a.position, b.controller.velocity, b.position)) continue;
+        const sa = Math.hypot(a.controller.velocity.x, a.controller.velocity.z);
+        const sb = Math.hypot(b.controller.velocity.x, b.controller.velocity.z);
+        if (sa >= sb) {
+          if (b.knockBy(a.position.x, a.position.z, KNOCK_TIME)) {
+            a.stats.knocks++;
+            if (sa - sb < 0.9 && a.knockBy(b.position.x, b.position.z, KNOCK_STUMBLE)) a.stats.falls++;
+          }
+        } else if (a.knockBy(b.position.x, b.position.z, KNOCK_TIME)) {
+          b.stats.knocks++;
+          if (sb - sa < 0.9 && b.knockBy(a.position.x, a.position.z, KNOCK_STUMBLE)) b.stats.falls++;
+        }
+      }
+    }
+  }
+
+  /** Столкновение двух тел: близко и на скорости сближения больше KNOCK_SPEED. */
+  _clash(velA, posA, velB, posB) {
+    const dx = posB.x - posA.x;
+    const dz = posB.z - posA.z;
+    const d = Math.hypot(dx, dz);
+    if (d > BODY_REACH || d < 0.0001) return false;
+    const nx = dx / d;
+    const nz = dz / d;
+    const closing = (velA.x - velB.x) * nx + (velA.z - velB.z) * nz;
+    return closing >= KNOCK_SPEED;
+  }
+
+  /** Игрока сбили с ног: лежит, камера заваливается, руки пустеют. */
+  _knockPlayer(fromX, fromZ, seconds = KNOCK_TIME) {
+    if (this.downed || !this.health.alive) return false;
+    if (this.knockT > 0.15 || this.knockCd > 0) return false;
+    this.knockT = seconds;
+    this.knockCd = KNOCK_COOLDOWN;
+    this.mode = 'idle';
+    this.charge = 0;
+    this.windup = 0;
+    this.scooping = false;
+    this.input.reset();
+
+    const p = this.player.position;
+    const dx = p.x - fromX;
+    const dz = p.z - fromZ;
+    const d = Math.hypot(dx, dz) || 1;
+    this.player.velocity.x = (dx / d) * 4.4;
+    this.player.velocity.z = (dz / d) * 4.4;
+
+    this.cameraRig.knockRoll = dx >= 0 ? -0.55 : 0.55;
+    this.cameraRig.kickDip = Math.max(this.cameraRig.kickDip, 0.8);
+    this.hud.popup('сбит с ног', 'hurt');
+    this.hud.toast('Тебя снесли с ног — вставай', 1700);
+    this.sfx.hurt();
+    return true;
   }
 
   // ------------------------------------------------------------------ урон

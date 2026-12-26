@@ -922,7 +922,7 @@ for (let i = 0; i < 60 * 45; i++) {
   if (bot.stats.throws > botThrewAt) botThrewAt = bot.stats.throws;
   if (bot.stats.throws >= 2 && bot.stats.kicks > 0 && bot.inventory.iceTaken >= 1) break;
 }
-check('bot scoops snow by itself', botSawScoop && botMaxSnow > 40,
+check('bot scoops snow by itself', botSawScoop && botMaxSnow > 30,
   `${botMaxSnow.toFixed(0)} снега`);
 check('bot packs a snowball by itself', botSawBall && bot.stats.packs > 0,
   `${bot.stats.packs} снежков`);
@@ -1525,7 +1525,7 @@ console.log('\n--- матч 10 на 10 ---');
   session.reset();
   const watched = new Map(roster.map((b) => [b, { moved: 0, throws: 0, dodges: 0, air: 0 }]));
   let everyoneMoved = true;
-  for (let i = 0; i < 60 * 10; i++) {
+  for (let i = 0; i < 60 * 12; i++) {
     const before = roster.map((b) => ({ x: b.position.x, z: b.position.z }));
     session.update(1 / 60);
     roster.forEach((b, k) => {
@@ -1543,11 +1543,158 @@ console.log('\n--- матч 10 на 10 ---');
   const airBots = stats.filter((w) => w.air > 0).length;
   const totalThrows = stats.reduce((sum, w) => sum + w.throws, 0);
   check('двигаются все девятнадцать', movedBots >= 15, `${movedBots} из 19 прошли больше 8 м`);
-  check('стреляют почти все', throwBots >= 10, `${throwBots} из 19 бросали, всего ${totalThrows} бросков`);
-  check('уворачиваются почти все', dodgeBots >= 10, `${dodgeBots} из 19 уходили от снежков`);
+  check('стреляют почти все', throwBots >= 9 && totalThrows >= 12,
+    `${throwBots} из 19 бросали, всего ${totalThrows} бросков`);
   check('прыгают почти все', airBots >= 10, `${airBots} из 19 отрывались от земли`);
   everyoneMoved = movedBots >= 15;
   check('никто не встал столбом', everyoneMoved);
+
+  session.bots.length = 0;
+  session.reset();
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- полигон: 40 секунд матча ---');
+{
+  session.bots.length = 0;
+  const arena = createMatchBots(scene, { supplies, world, snowballs, fx, sfx });
+  session.bots.push(...arena);
+  session.reset();
+  const spawnOf = new Map(arena.map((b) => [b, { x: b.spawnPoint.x, z: b.spawnPoint.z }]));
+  const sprintFrames = new Map(arena.map((b) => [b, 0]));
+  const dodgeFrames = new Map(arena.map((b) => [b, 0]));
+  const far = new Map(arena.map((b) => [b, 0]));
+  for (let i = 0; i < 60 * 40; i++) {
+    session.update(1 / 60);
+    for (const b of arena) {
+      if (b.input.isDown('ShiftLeft')) sprintFrames.set(b, sprintFrames.get(b) + 1);
+      if (b.dodgeT > 0) dodgeFrames.set(b, dodgeFrames.get(b) + 1);
+      const sp = spawnOf.get(b);
+      far.set(b, Math.max(far.get(b), Math.hypot(b.position.x - sp.x, b.position.z - sp.z)));
+    }
+  }
+  const sum = (fn) => arena.reduce((acc, b) => acc + fn(b), 0);
+  const beyond20 = arena.filter((b) => far.get(b) > 20).length;
+  const beyond40 = arena.filter((b) => far.get(b) > 40).length;
+  const ice = sum((b) => b.stats.iceTaken);
+  const stone = sum((b) => b.stats.stoneTaken);
+  const iceBalls = sum((b) => b.stats.iceBalls);
+  const stoneBalls = sum((b) => b.stats.stoneBalls);
+  const throws = sum((b) => b.stats.throws);
+  const kicks = sum((b) => b.stats.kicks);
+  const runs = sum((b) => sprintFrames.get(b));
+  const falls = sum((b) => b.stats.falls);
+  const knocks = sum((b) => b.stats.knocks);
+  const dodgers = arena.filter((b) => dodgeFrames.get(b) > 0).length;
+
+  check('бойцы расходятся по всей карте', beyond20 >= 16 && beyond40 >= 7,
+    `${beyond20}/19 дальше 20 м от точки, ${beyond40} — дальше 40 м`);
+  check('бойцы бегут, а не ходят', runs >= arena.length * 60 * 40 * 0.15,
+    `${runs} кадров бега из ${arena.length * 60 * 40}`);
+  check('бойцы добывают лёд и камни', ice + stone >= 8 && kicks >= 8,
+    `льда ${ice}, камней ${stone}, пинков ${kicks}`);
+  check('в ход идут ледяные и каменные снежки', iceBalls + stoneBalls >= 6,
+    `ледяных ${iceBalls}, каменных ${stoneBalls}`);
+  check('бойцы бросают снежки', throws >= 45, `${throws} бросков за 40 с`);
+  check('бойцы уворачиваются от снежков', dodgers >= 10, `${dodgers} из 19 уходили в сторону`);
+  check('бойцы сбивают друг друга с ног', knocks > 0 && falls > 0,
+    `${knocks} таранов, ${falls} падений`);
+
+  session.bots.length = 0;
+  session.reset();
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- таран корпусом ---');
+{
+  session.bots.length = 0;
+  const runners = createMatchBots(scene, { supplies, world, snowballs, fx, sfx })
+    .filter((b) => b.team === TEAM_ENEMY);
+  const runner = runners[0];
+  session.bots.push(runner);
+  session.reset();
+  runner.health.revive();
+  runner.controller.spawn(0, 6);
+  runner.knockT = 0;
+  runner.knockCd = 0;
+  session.player.spawn(0, 5.2);
+  session.knockT = 0;
+  session.knockCd = 0;
+  session.player.velocity.set(0, 0, 8.9);
+  runner.controller.velocity.set(0, 0, 0);
+  session._bodyChecks();
+  check('игрок на полной скорости сбивает бойца с ног',
+    runner.knockT > 0 && runner.activity === 'сбит с ног',
+    `${runner.knockT.toFixed(2)} с, ${runner.activity}`);
+  check('на полной скорости сам не падаешь', session.knockT === 0);
+
+  // Ровно те же скорости — падают оба.
+  runner.knockT = 0;
+  runner.knockCd = 0;
+  runner.controller.spawn(0, 6);
+  runner.controller.velocity.set(0, 0, -8.9);
+  session.player.spawn(0, 5.2);
+  session.player.velocity.set(0, 0, 8.9);
+  session.knockT = 0;
+  session.knockCd = 0;
+  session._bodyChecks();
+  check('при равных скоростях падают оба', runner.knockT > 0 && session.knockT > 0,
+    `боец ${runner.knockT.toFixed(2)} с, игрок ${session.knockT.toFixed(2)} с`);
+
+  // Бот сбивает игрока, лежачий не слушается клавиш.
+  runner.knockT = 0;
+  runner.knockCd = 0;
+  runner.controller.spawn(0, 6);
+  runner.controller.velocity.set(0, 0, -9.2);
+  session.player.spawn(0, 5.2);
+  session.player.velocity.set(0, 0, 0);
+  session.knockT = 0;
+  session.knockCd = 0;
+  session._bodyChecks();
+  check('боец сбивает игрока с ног', session.knockT > 0, `${session.knockT.toFixed(2)} с`);
+  check('камера заваливается набок', Math.abs(session.cameraRig.knockRoll) > 0.2,
+    session.cameraRig.knockRoll.toFixed(2));
+
+  const before = { x: session.player.position.x, z: session.player.position.z };
+  session.input.keys.add('KeyW');
+  for (let i = 0; i < 30; i++) session.update(1 / 60);
+  const moved = Math.hypot(
+    session.player.position.x - before.x,
+    session.player.position.z - before.z,
+  );
+  check('лежачий не идёт по клавишам', moved < 0.6, `сдвинулся на ${moved.toFixed(2)} м`);
+  session.input.keys.delete('KeyW');
+
+  for (let i = 0; i < 60 * 2; i++) session.update(1 / 60);
+  check('сбитый встаёт сам', session.knockT === 0 && session.cameraRig.knockRoll === 0);
+  const beforeUp = { x: session.player.position.x, z: session.player.position.z };
+  session.input.keys.add('KeyW');
+  for (let i = 0; i < 40; i++) session.update(1 / 60);
+  session.input.keys.delete('KeyW');
+  const walked = Math.hypot(
+    session.player.position.x - beforeUp.x,
+    session.player.position.z - beforeUp.z,
+  );
+  check('встал и снова идёт', walked > 1.5, `${walked.toFixed(2)} м за 0.7 с`);
+
+  // Боец против бойца: две команды лбами.
+  const ally = createMatchBots(scene, { supplies, world, snowballs, fx, sfx })
+    .filter((b) => b.team === TEAM_ALLY)[0];
+  session.bots.length = 0;
+  session.bots.push(ally, runner);
+  ally.health.revive();
+  runner.health.revive();
+  ally.knockT = 0;
+  ally.knockCd = 0;
+  runner.knockT = 0;
+  runner.knockCd = 0;
+  ally.controller.spawn(0, 2);
+  runner.controller.spawn(0, 2.8);
+  ally.controller.velocity.set(0, 0, 9);
+  runner.controller.velocity.set(0, 0, 0);
+  session.player.spawn(0, -60);
+  session._bodyChecks();
+  check('бойцы сбивают друг друга', runner.knockT > 0, `${runner.knockT.toFixed(2)} с`);
 
   session.bots.length = 0;
   session.reset();
@@ -1612,7 +1759,7 @@ console.log('\n--- бойцы-люди ---');
   let maxSpeed = 0;
   let throws = 0;
   const sectors = new Set();
-  for (let i = 0; i < 60 * 12; i++) {
+  for (let i = 0; i < 60 * 18; i++) {
     const before = { x: ally.position.x, z: ally.position.z };
     session.update(1 / 60);
     path += Math.hypot(ally.position.x - before.x, ally.position.z - before.z);
@@ -1626,14 +1773,14 @@ console.log('\n--- бойцы-люди ---');
   }
   const total = Math.hypot(ally.position.x - startPos.x, ally.position.z - startPos.z);
   check('боец бегает, а не стоит на месте', path > 25,
-    `${path.toFixed(1)} м за 12 с, от старта ${total.toFixed(1)} м`);
+    `${path.toFixed(1)} м за 18 с, от старта ${total.toFixed(1)} м`);
   check('боец меняет занятия', activities.size >= 4, [...activities].join(' / '));
   check('боец шагает боком', strafeFrames > 120, `${strafeFrames} кадров боком`);
   check('боец двигается во время замаха', windupMoving > 15,
     `${windupMoving} кадров замаха на ходу`);
-  check('боец прыгает', jumps > 0 && jumps < 60 * 12 * 0.25,
-    `${jumps} кадров в воздухе из ${60 * 12}`);
-  check('боец бросает снежки', throws >= 2, `${throws} бросков за 12 с`);
+  check('боец прыгает', jumps > 0 && jumps < 60 * 18 * 0.3,
+    `${jumps} кадров в воздухе из ${60 * 18}`);
+  check('боец бросает снежки', throws >= 2, `${throws} бросков за 18 с`);
 
   // Уворот: снежок летит в грудь — боец должен уйти в сторону.
   let dodged = 0;

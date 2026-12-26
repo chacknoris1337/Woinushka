@@ -37,8 +37,8 @@ export class SupplyField {
     this.time = 0;
 
     this._makeMaterials();
-    this._buildSlabs(options.slabs ?? 15);
-    this._buildPebbles(options.pebbles ?? 20);
+    this._buildSlabs(options.slabs ?? 26);
+    this._buildPebbles(options.pebbles ?? 26);
   }
 
   // ------------------------------------------------------------------ materials

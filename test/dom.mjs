@@ -89,7 +89,7 @@ check('menu explains packing snow', /F/.test(document.getElementById('menu').tex
 check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
 check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
 check('menu mentions the summon key', /<kbd>B<\/kbd>/.test(document.getElementById('menu').innerHTML));
-check('page carries a build stamp', /сборка\s*13/i.test(document.body.textContent));
+check('page carries a build stamp', /сборка\s*14/i.test(document.body.textContent));
 check('stale page warning exists', !!document.getElementById('staleBanner')
   && !!document.getElementById('reloadBtn'));
 check('bot intro banner exists', !!document.getElementById('botIntro'));
@@ -100,6 +100,7 @@ check('error banner starts hidden', document.getElementById('errorBanner').class
 check('menu says the bots are people', /бойц/i.test(
   document.getElementById('menu').textContent)
   && !/снеговик/i.test(document.getElementById('menu').textContent));
+check('menu explains the body check', /таран/i.test(document.getElementById('menu').textContent));
 check('menu mentions dodging', /уворачива|уходят\s+в\s+сторону/i.test(
   document.getElementById('menu').textContent));
 check('menu promises a flat field', /ровное поле|поле ровное/i.test(
