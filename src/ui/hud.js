@@ -36,6 +36,20 @@ export class Hud {
     this.tallyIce = el('tallyIce');
     this.tallyStone = el('tallyStone');
     this.tallyLoose = el('tallyLoose');
+    this.tallyKills = el('tallyKills');
+
+    this.hpPanel = el('hpPanel');
+    this.hpFill = el('hpFill');
+    this.hpValue = el('hpValue');
+    this.hpState = el('hpState');
+    this.hurtEl = el('hurt');
+    this.blindEl = el('blind');
+    this.targetEl = el('target');
+    this.targetName = el('targetName');
+    this.targetFill = el('targetFill');
+    this.targetHp = el('targetHp');
+    this.targetDist = el('targetDist');
+    this.targetNote = el('targetNote');
 
     this.promptEl = el('prompt');
     this.toastEl = el('toast');
@@ -47,6 +61,10 @@ export class Hud {
     this._lastCharge = -1;
     this._lastPrompt = null;
     this._lastItem = 'undefined';
+    this._lastHp = -1;
+    this._lastTargetHp = -1;
+    this._lastTargetNote = '';
+    this._blindTimer = 0;
   }
 
   show() {
@@ -156,11 +174,82 @@ export class Hud {
     if (this.tallyIce) this.tallyIce.textContent = stats.iceTaken ?? 0;
     if (this.tallyStone) this.tallyStone.textContent = stats.stoneTaken ?? 0;
     if (this.tallyLoose) this.tallyLoose.textContent = stats.loose ?? 0;
+    if (this.tallyKills) this.tallyKills.textContent = stats.kills ?? 0;
   }
 
-  hit() {
+  /** Здоровье игрока: полоска + подпись состояния. */
+  setHealth(health) {
+    if (!health) return;
+    const hp = Math.max(0, Math.round(health.hp));
+    if (hp !== this._lastHp) {
+      this._lastHp = hp;
+      if (this.hpFill) this.hpFill.style.width = `${(hp / health.max) * 100}%`;
+      if (this.hpValue) this.hpValue.textContent = hp;
+    }
+    const fraction = hp / health.max;
+    const state = fraction <= 0 ? 'сбит' : fraction < 0.3 ? 'держится на честном слове' : fraction < 0.6 ? 'потрёпан' : 'в порядке';
+    if (this.hpState && this.hpState.textContent !== state) this.hpState.textContent = state;
+    this.hpPanel?.classList.toggle('critical', fraction <= 0.3 && fraction > 0);
+    this.hpPanel?.classList.toggle('downed', fraction <= 0);
+  }
+
+  /** Бот в прицеле: имя, здоровье, дистанция и чем занят. */
+  setTarget(status) {
+    if (!this.targetEl) return;
+    if (!status) {
+      this.targetEl.classList.add('hidden');
+      return;
+    }
+    this.targetEl.classList.remove('hidden');
+
+    const hp = status.alive ? Math.round(status.hp) : 0;
+    if (this.targetFill) {
+      this.targetFill.style.width = `${Math.round((status.alive ? status.fraction : 0) * 100)}%`;
+    }
+    if (this.targetName && this.targetName.textContent !== status.name) {
+      this.targetName.textContent = status.name;
+    }
+    if (hp !== this._lastTargetHp) {
+      this._lastTargetHp = hp;
+      if (this.targetHp) this.targetHp.textContent = hp;
+    }
+    if (this.targetDist) {
+      const d = Number.isFinite(status.distance) ? Math.round(status.distance) : 0;
+      const text = `${d} м`;
+      if (this.targetDist.textContent !== text) this.targetDist.textContent = text;
+    }
+    const note = status.alive ? status.activity : `возродится через ${Math.max(0, status.respawnT).toFixed(1)} с`;
+    if (this.targetNote && this._lastTargetNote !== note) {
+      this._lastTargetNote = note;
+      this.targetNote.textContent = note;
+    }
+    this.targetEl.classList.toggle('down', !status.alive);
+  }
+
+  /** Игрок получил урон: красная вспышка по краям. */
+  hurt(amount = 0) {
+    if (!this.hurtEl) return;
+    this.hurtEl.style.setProperty('--hurt', String(Math.min(1, 0.35 + amount / 60)));
+    this.hurtEl.classList.remove('show');
+    void this.hurtEl.offsetWidth;
+    this.hurtEl.classList.add('show');
+  }
+
+  /** Снег в лицо: белая пелена на пару секунд. */
+  blind(seconds = 1.5) {
+    this._blindTimer = Math.max(this._blindTimer, seconds);
+    this.blindEl?.classList.add('show');
+  }
+
+  /** Игрок сбит — приглушаем интерфейс. */
+  setDowned(downed) {
+    this.root?.classList.toggle('downed', Boolean(downed));
+  }
+
+  hit(loud = false) {
     if (!this.hitmark) return;
     this.hitmark.classList.remove('show');
+    this.hitmark.classList.toggle('loud', Boolean(loud));
     void this.hitmark.offsetWidth;
     this.hitmark.classList.add('show');
   }
@@ -188,6 +277,10 @@ export class Hud {
       this._toastTimer -= dt;
       if (this._toastTimer <= 0) this.toastEl?.classList.remove('show');
     }
+    if (this._blindTimer > 0) {
+      this._blindTimer -= dt;
+      if (this._blindTimer <= 0) this.blindEl?.classList.remove('show');
+    }
   }
 
   showLockHint(show) {
@@ -202,6 +295,7 @@ export class Hud {
     set('pauseIce', stats.iceBroken ?? 0);
     set('pauseStone', stats.stoneTaken ?? 0);
     set('pauseThrows', stats.throws ?? 0);
+    set('pauseKills', stats.kills ?? 0);
   }
 
   /** Название снежка, который сейчас в руках — для отладки и тестов. */

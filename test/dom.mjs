@@ -43,6 +43,19 @@ const hudIds = [
   'tallyIce',
   'tallyStone',
   'tallyLoose',
+  'tallyKills',
+  'hpPanel',
+  'hpFill',
+  'hpValue',
+  'hpState',
+  'target',
+  'targetName',
+  'targetFill',
+  'targetHp',
+  'targetDist',
+  'targetNote',
+  'hurt',
+  'blind',
   'prompt',
   'toast',
   'lockHint',
@@ -63,6 +76,8 @@ check('menu mentions first-person play', /первого лица|первый/i
 check('menu explains packing snow', /F/.test(document.getElementById('menu').textContent));
 check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
 check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
+check('menu introduces the test bot', /снеговик-боец/i.test(document.getElementById('menu').textContent));
+check('menu warns about ice damage', /ледяной/i.test(document.getElementById('menu').textContent));
 
 const { Hud } = await import('../src/ui/hud.js');
 const { Input } = await import('../src/core/input.js');
@@ -140,10 +155,69 @@ check('pickup prompt shows', !hud.promptEl.classList.contains('hidden')
 hud.setPrompt(null);
 check('pickup prompt hides', hud.promptEl.classList.contains('hidden'));
 
-hud.setTally({ iceTaken: 3, stoneTaken: 2, loose: 7 });
+hud.setTally({ iceTaken: 3, stoneTaken: 2, loose: 7, kills: 4 });
 check('tally counts loot', document.getElementById('tallyIce').textContent === '3'
   && document.getElementById('tallyStone').textContent === '2'
   && document.getElementById('tallyLoose').textContent === '7');
+check('tally counts knocked-down snowmen',
+  document.getElementById('tallyKills').textContent === '4');
+
+// Здоровье игрока.
+hud.setHealth({ hp: 100, max: 100 });
+check('full health bar is green and full',
+  hud.hpFill.style.width === '100%' && hud.hpValue.textContent === '100'
+  && !hud.hpPanel.classList.contains('critical'), hud.hpState.textContent);
+hud.setHealth({ hp: 22, max: 100 });
+check('low health turns the bar red', hud.hpPanel.classList.contains('critical')
+  && hud.hpFill.style.width === '22%', hud.hpState.textContent);
+hud.setHealth({ hp: 0, max: 100 });
+check('zero health shows the downed panel', hud.hpPanel.classList.contains('downed')
+  && hud.hpState.textContent === 'сбит');
+
+// Панель бота.
+hud.setTarget(null);
+check('target panel hides without a target', hud.targetEl.classList.contains('hidden'));
+hud.setTarget({
+  name: 'Снеговик-боец',
+  hp: 62,
+  max: 100,
+  fraction: 0.62,
+  alive: true,
+  respawnT: 0,
+  distance: 13.4,
+  activity: 'лепит снежок',
+});
+check('target panel shows the snowman', !hud.targetEl.classList.contains('hidden')
+  && hud.targetName.textContent === 'Снеговик-боец'
+  && hud.targetHp.textContent === '62'
+  && hud.targetDist.textContent === '13 м'
+  && hud.targetNote.textContent === 'лепит снежок',
+  `${hud.targetHp.textContent} HP · ${hud.targetDist.textContent}`);
+hud.setTarget({
+  name: 'Снеговик-боец',
+  hp: 0,
+  max: 100,
+  fraction: 0,
+  alive: false,
+  respawnT: 2.4,
+  distance: 9,
+  activity: 'рассыпался',
+});
+check('dead snowman shows the respawn timer',
+  hud.targetEl.classList.contains('down') && hud.targetNote.textContent.includes('возродится'),
+  hud.targetNote.textContent);
+
+// Вспышки урона и ослепления.
+hud.hurt(35);
+check('damage flashes the screen', hud.hurtEl.classList.contains('show'));
+hud.blind(1.5);
+check('snow in the face blinds', hud.blindEl.classList.contains('show'));
+for (let i = 0; i < 120; i++) hud.update(1 / 60);
+check('blindness wears off', !hud.blindEl.classList.contains('show'));
+hud.setDowned(true);
+check('downed player dims the HUD', hud.root.classList.contains('downed'));
+hud.setDowned(false);
+check('revived player restores the HUD', !hud.root.classList.contains('downed'));
 
 hud.popup('лёд расколот');
 const popup = hud.popups.querySelector('.popup');
@@ -156,10 +230,11 @@ check('toast shows text', hud.toastEl.textContent === 'Тест' && hud.toastEl.
 hud.update(2.0);
 check('toast disappears', !hud.toastEl.classList.contains('show'));
 
-hud.setPauseStats({ iceBroken: 4, stoneTaken: 2, throws: 9 });
+hud.setPauseStats({ iceBroken: 4, stoneTaken: 2, throws: 9, kills: 2 });
 check('pause stats render',
   document.getElementById('pauseIce').textContent === '4'
-  && document.getElementById('pauseThrows').textContent === '9');
+  && document.getElementById('pauseThrows').textContent === '9'
+  && document.getElementById('pauseKills').textContent === '2');
 
 hud.showLockHint(true);
 check('lock hint toggles', !hud.lockHint.classList.contains('hidden'));
