@@ -2,6 +2,7 @@ import { Vector3 } from '@babylonjs/core';
 import { PACK_TIME, SCOOP_RATE, WINDUP_TIME, kindSpeed, packLabel } from './snowballKinds.js';
 import { raycastTerrain } from '../world/terrain.js';
 import { Health } from './health.js';
+import { angleDelta } from '../core/mathutil.js';
 import {
   BLIND_TIME,
   KICK_ARC,
@@ -586,6 +587,18 @@ export class GameSession {
     ];
   }
 
+  /** Состояние бота для HUD: HP, дистанция, куда он от тебя и виден ли. */
+  _botStatus() {
+    if (!this.bot) return null;
+    const status = this.bot.status(this.player.position);
+    const p = this.player.position;
+    const b = this.bot.position;
+    const toBot = Math.atan2(b.x - p.x, b.z - p.z);
+    status.bearing = angleDelta(this.cameraRig.yaw, toBot);
+    status.inView = Math.abs(status.bearing) < 0.62;
+    return status;
+  }
+
   _updateBot(dt) {
     if (!this.bot) return;
     this.bot.update(dt, {
@@ -727,10 +740,8 @@ export class GameSession {
     const { hud, inventory } = this;
 
     hud.setHealth(this.health);
-    if (this.bot) {
-      const status = this.bot.status(this.player.position);
-      hud.setTarget(status.distance < 90 ? status : null);
-    }
+    const botStatus = this._botStatus();
+    hud.setTarget(botStatus && botStatus.distance < 220 ? botStatus : null);
     hud.setSnow(inventory.snow, inventory.balls, this.scooping, this.nearMound, inventory.hasBall);
 
     if (this.mode === 'pack') {

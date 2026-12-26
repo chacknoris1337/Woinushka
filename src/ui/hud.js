@@ -13,6 +13,16 @@ function el(id) {
  * HUD: снег в руках (с перегрузом), предмет в руке, прицел с зарядом,
  * подсказки и попадания. Никакого выбора типов снежков — он не нужен.
  */
+/** Подпись направления на снеговика по углу вправо от взгляда. */
+function directionLabel(bearing) {
+  const a = Math.abs(bearing);
+  const right = bearing > 0;
+  if (a < 0.3) return '↑ прямо';
+  if (a < 1.15) return right ? '↗ справа' : '↖ слева';
+  if (a < 2.15) return right ? '→ справа' : '← слева';
+  return right ? '↘ сзади справа' : '↙ сзади слева';
+}
+
 export class Hud {
   constructor() {
     this.root = el('hud');
@@ -49,6 +59,7 @@ export class Hud {
     this.targetFill = el('targetFill');
     this.targetHp = el('targetHp');
     this.targetDist = el('targetDist');
+    this.targetDir = el('targetDir');
     this.targetNote = el('targetNote');
 
     this.promptEl = el('prompt');
@@ -64,6 +75,7 @@ export class Hud {
     this._lastHp = -1;
     this._lastTargetHp = -1;
     this._lastTargetNote = '';
+    this._lastTargetDir = '';
     this._blindTimer = 0;
   }
 
@@ -198,6 +210,7 @@ export class Hud {
     if (!this.targetEl) return;
     if (!status) {
       this.targetEl.classList.add('hidden');
+      this._lastTargetDir = '';
       return;
     }
     this.targetEl.classList.remove('hidden');
@@ -224,6 +237,16 @@ export class Hud {
       this.targetNote.textContent = note;
     }
     this.targetEl.classList.toggle('down', !status.alive);
+
+    // Куда смотреть: стрелка на снеговика, даже если он за спиной.
+    if (this.targetDir && Number.isFinite(status.bearing)) {
+      const tip = directionLabel(status.bearing);
+      if (tip !== this._lastTargetDir) {
+        this._lastTargetDir = tip;
+        this.targetDir.textContent = tip;
+      }
+    }
+    this.targetEl.classList.toggle('behind', status.inView === false);
   }
 
   /** Игрок получил урон: красная вспышка по краям. */

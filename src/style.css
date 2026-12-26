@@ -1020,6 +1020,21 @@ kbd {
   background: linear-gradient(90deg, #6c8fb8, #b9d4ee);
 }
 
+.target-dir {
+  margin-top: 5px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: #ffd479;
+}
+
+.target.behind .target-dir {
+  color: #ff9d6c;
+}
+
+.target.behind {
+  border-color: rgba(255, 200, 120, 0.55);
+}
+
 .target-note {
   margin-top: 6px;
   font-size: 10.5px;
