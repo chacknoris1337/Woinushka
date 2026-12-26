@@ -51,7 +51,7 @@ const LOOSE_SNOW = 5;
 /** Пауза между попытками добыть лёд. */
 const ITEM_COOLDOWN = 9;
 
-const SPAWN = { x: 4, z: 24 };
+const SPAWN = { x: 4, z: 12 };
 
 /** Ввод бота: тот же интерфейс, что у игрока (isDown / wasPressed). */
 class BotInput {
@@ -140,6 +140,17 @@ export class SnowBot {
     this._tmp = new Vector3();
 
     this._build(options.shadow);
+    this._placeAtSpawn();
+  }
+
+  /** Встать на точку возрождения и не застрять в кустах. */
+  _placeAtSpawn() {
+    this.controller.spawn(this.spawnPoint.x, this.spawnPoint.z);
+    this.controller._resolveCollisions(this.world);
+    this.controller.position.y = terrainHeight(
+      this.controller.position.x,
+      this.controller.position.z,
+    );
   }
 
   get alive() {
@@ -303,6 +314,23 @@ export class SnowBot {
     this.legL = makeLeg('L');
     this.legR = makeLeg('R');
 
+    // Маячок над головой: снеговика видно из-за любого сугроба.
+    const beaconMat = new StandardMaterial('botBeaconMat', scene);
+    beaconMat.diffuseColor = new Color3(1, 0.62, 0.16);
+    beaconMat.emissiveColor = new Color3(1, 0.5, 0.06);
+    beaconMat.specularColor = new Color3(0, 0, 0);
+    beaconMat.disableLighting = true;
+    this.beacon = MeshBuilder.CreateIcoSphere(
+      'botBeacon',
+      { radius: 0.14, subdivisions: 1 },
+      scene,
+    );
+    this.beacon.material = beaconMat;
+    this.beacon.position.set(0, 2.46, 0);
+    this.beacon.isPickable = false;
+    this.beacon.parent = body;
+    parts.push(this.beacon);
+
     // Снежок в руке.
     this.ballMaterials = {};
     for (const kind of ['plain', 'ice', 'stone']) {
@@ -391,7 +419,7 @@ export class SnowBot {
   _respawn() {
     this.health.revive();
     this.inventory.reset();
-    this.controller.spawn(this.spawnPoint.x, this.spawnPoint.z);
+    this._placeAtSpawn();
     this.goal = null;
     this.charge = 0;
     this.windup = 0;
@@ -500,6 +528,9 @@ export class SnowBot {
     const inv = this.inventory;
     if (inv.hasBall) return { type: 'throw' };
 
+    // Ушёл далеко от игрока — сначала догоняет, чтобы бой был бой.
+    if (dist > 42) return { type: 'approach' };
+
     // Сначала подбирает то, что уже лежит рядом (осколок льда или камешек),
     // и только потом идёт ломать новую глыбу.
     if (canFight && !inv.item) {
@@ -523,6 +554,8 @@ export class SnowBot {
   _runGoal(goal, dt, target, dist) {
     if (!goal) return true;
     switch (goal.type) {
+      case 'approach':
+        return this._goalApproach(dt, dist);
       case 'snow':
         return this._goalSnow(dt, dist);
       case 'kick':
@@ -536,6 +569,15 @@ export class SnowBot {
       default:
         return true;
     }
+  }
+
+  _goalApproach(dt, dist) {
+    const tp = this._targetPos;
+    this.activity = 'идёт к тебе';
+    if (!tp || this.goalTime > 30) return true;
+    if (dist < 26) return true;
+    this._moveTo(tp.x, tp.z, dt, 9, true);
+    return false;
   }
 
   _goalSnow(dt, dist) {
@@ -910,6 +952,13 @@ export class SnowBot {
       this.legR.rotation.x = damp(this.legR.rotation.x, 0.6, 8, dt);
     }
 
+    if (this.beacon) {
+      this.beacon.setEnabled(this.health.alive);
+      this.beacon.rotation.y += dt * 2.2;
+      const pulse = 0.85 + Math.sin(this.time * 3.4) * 0.22;
+      this.beacon.scaling.setAll(pulse);
+    }
+
     const ball = this.inventory.ball;
     const showBall = Boolean(ball) && this.health.alive;
     if (this.ballMesh.isEnabled() !== showBall) this.ballMesh.setEnabled(showBall);
@@ -925,7 +974,7 @@ export class SnowBot {
   reset() {
     this.health.revive();
     this.inventory.reset();
-    this.controller.spawn(this.spawnPoint.x, this.spawnPoint.z);
+    this._placeAtSpawn();
     this.goal = null;
     this.charge = 0;
     this.windup = 0;

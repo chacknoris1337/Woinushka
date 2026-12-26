@@ -843,10 +843,23 @@ const bot = new SnowBot(scene, {
   snowballs,
   fx,
   sfx,
-  spawn: { x: 4, z: 14 },
+  spawn: { x: 4, z: 12 },
 });
 
 check('bot is built from meshes', bot.meshes.length > 10, `${bot.meshes.length} meshes`);
+{
+  const dx = bot.position.x;
+  const dz = bot.position.z;
+  const distance = Math.hypot(dx, dz);
+  const angle = Math.abs(Math.atan2(dx, dz));
+  check('bot stands next to the player, not in the woods',
+    distance > 8 && distance < 26, `${distance.toFixed(1)} м от старта`);
+  check('bot spawns in the starting view', angle < 0.5,
+    `${((angle * 180) / Math.PI).toFixed(0)}° вправо от взгляда`);
+  check('bot has a beacon above its hat',
+    Boolean(bot.beacon) && bot.beacon.isEnabled() && bot.beacon.position.y > 2,
+    `маячок на ${bot.beacon?.position.y} м`);
+}
 check('bot starts alive with full health', bot.alive && bot.health.hp === BOT_MAX_HP);
 {
   const ground = terrainHeight(bot.position.x, bot.position.z);
@@ -930,7 +943,55 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
     bot.inventory.snow === 0 && !bot.inventory.hasBall && !bot.inventory.item,
     `снега ${bot.inventory.snow.toFixed(0)}`);
   check('respawn returns the bot to its spawn point',
-    Math.hypot(bot.position.x - 4, bot.position.z - 14) < 1.5);
+    Math.hypot(bot.position.x - 4, bot.position.z - 12) < 1.5,
+    `${bot.position.x.toFixed(1)}, ${bot.position.z.toFixed(1)}`);
+}
+
+// HUD-навигация: куда смотреть, чтобы найти снеговика.
+{
+  session.reset();
+  session.bot = bot;
+  session.cameraRig.yaw = 0;
+  session.player.spawn(0, 0);
+
+  bot.controller.spawn(0, 10);
+  let st = session._botStatus();
+  check('bot straight ahead reads as "прямо"',
+    Math.abs(st.bearing) < 0.1 && st.inView && st.distance > 9, `${st.distance.toFixed(0)} м`);
+
+  bot.controller.spawn(10, 0);
+  st = session._botStatus();
+  check('bot on the right reads as "справа"', st.bearing > 1 && !st.inView,
+    `угол ${st.bearing.toFixed(2)}`);
+
+  bot.controller.spawn(-10, 0);
+  st = session._botStatus();
+  check('bot on the left reads as "слева"', st.bearing < -1 && !st.inView,
+    `угол ${st.bearing.toFixed(2)}`);
+
+  bot.controller.spawn(0, -10);
+  st = session._botStatus();
+  check('bot behind you is marked as behind', Math.abs(st.bearing) > 2 && !st.inView,
+    `угол ${st.bearing.toFixed(2)}`);
+  session.bot = null;
+}
+
+// Далеко ушёл — сам идёт к игроку, а не пропадает в лесу.
+{
+  bot.health.revive();
+  bot.inventory.reset();
+  bot.goal = null;
+  bot.controller.spawn(0, 88);
+  const farTarget = {
+    position: new Vector3(0, terrainHeight(0, 0), 0),
+    velocity: new Vector3(),
+    alive: true,
+  };
+  const before = Math.hypot(bot.position.x, bot.position.z);
+  for (let i = 0; i < 60 * 6; i++) bot.update(1 / 60, farTarget);
+  const after = Math.hypot(bot.position.x, bot.position.z);
+  check('a far-away bot comes to the player', after < before - 8,
+    `${before.toFixed(0)} → ${after.toFixed(0)} м`);
 }
 
 // Тени: бот должен попадать в карту теней так же, как глыбы и деревья.

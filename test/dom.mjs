@@ -53,6 +53,7 @@ const hudIds = [
   'targetFill',
   'targetHp',
   'targetDist',
+  'targetDir',
   'targetNote',
   'hurt',
   'blind',
@@ -186,7 +187,11 @@ hud.setTarget({
   respawnT: 0,
   distance: 13.4,
   activity: 'лепит снежок',
+  bearing: 0.05,
+  inView: true,
 });
+check('target direction points straight ahead',
+  hud.targetDir.textContent.includes('прямо'), hud.targetDir.textContent);
 check('target panel shows the snowman', !hud.targetEl.classList.contains('hidden')
   && hud.targetName.textContent === 'Снеговик-боец'
   && hud.targetHp.textContent === '62'
@@ -206,6 +211,29 @@ hud.setTarget({
 check('dead snowman shows the respawn timer',
   hud.targetEl.classList.contains('down') && hud.targetNote.textContent.includes('возродится'),
   hud.targetNote.textContent);
+
+hud.setTarget({
+  name: 'Снеговик-боец',
+  hp: 88,
+  max: 100,
+  fraction: 0.88,
+  alive: true,
+  respawnT: 0,
+  distance: 21,
+  activity: 'нагребает снег',
+  bearing: 2.7,
+  inView: false,
+});
+check('snowman behind you is flagged and pointed at',
+  hud.targetEl.classList.contains('behind') && hud.targetDir.textContent.includes('сзади'),
+  hud.targetDir.textContent);
+check('snowman on the right is pointed at', (() => {
+  hud.setTarget({
+    name: 'Снеговик-боец', hp: 88, max: 100, fraction: 0.88, alive: true,
+    respawnT: 0, distance: 21, activity: 'нагребает снег', bearing: 1.4, inView: false,
+  });
+  return hud.targetDir.textContent.includes('справа');
+})(), hud.targetDir.textContent);
 
 // Вспышки урона и ослепления.
 hud.hurt(35);
