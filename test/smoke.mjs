@@ -137,6 +137,7 @@ const { GameSession } = await import('../src/gameplay/gameSession.js');
 const { SnowBot } = await import('../src/entities/snowBot.js');
 const { Health } = await import('../src/gameplay/health.js');
 const { BOT_MAX_HP, BOT_RESPAWN, PLAYER_MAX_HP } = await import('../src/gameplay/combat.js');
+const { projectPoint } = await import('../src/ui/targetMarker.js');
 
 const checks = [];
 function check(name, condition, detail = '') {
@@ -1217,6 +1218,63 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
   check('a bot throw reaches the player', session.health.hp < PLAYER_MAX_HP,
     `${session.health.hp} HP`);
   session.bot = null;
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- снеговик на экране ---');
+{
+  const rig = new FirstPersonCameraRig(scene);
+  rig.yaw = 0;
+  rig.pitch = -0.05;
+  const stand = {
+    position: new Vector3(0, terrainHeight(0, 0), 0),
+    eyeHeight: 1.66,
+    bobX: 0,
+    bobY: 0,
+    landDip: 0,
+    speed: 0,
+  };
+  rig.updateTransform(1 / 60, stand);
+
+  bot.controller.spawn(1, 3.4);
+  bot._animate(1 / 60);
+  const head = new Vector3(bot.position.x, bot.position.y + 2, bot.position.z);
+
+  const p = projectPoint(head, rig.camera, 1280, 720);
+  check('snowman lands inside the starting frame', p.onScreen,
+    `${Math.round(p.x)}, ${Math.round(p.y)}`);
+  check('snowman is near the centre of the frame',
+    Math.abs(p.x - 640) < 420 && Math.abs(p.y - 360) < 300,
+    `${Math.round(p.x)} / ${Math.round(p.y)} из 1280×720`);
+
+  const behind = projectPoint(new Vector3(0, 2, -6), rig.camera, 1280, 720);
+  check('points behind the player are off screen', !behind.onScreen);
+
+  rig.yaw = Math.PI;
+  rig.updateLook(1 / 60, null);
+  rig.updateTransform(1 / 60, stand);
+  check('turning around takes the marker off screen',
+    !projectPoint(head, rig.camera, 1280, 720).onScreen);
+
+  // Клавиша B: снеговик встаёт прямо перед игроком.
+  rig.yaw = 0;
+  rig.updateLook(1 / 60, null);
+  rig.updateTransform(1 / 60, stand);
+  bot.health.revive();
+  const info = bot.summon(stand.position, 0, 2.6);
+  check('B summons the snowman right in front',
+    info.alive && info.distance < 3 && info.meshes > 10,
+    `${info.meshes} деталей, ${info.distance.toFixed(1)} м, ${info.hp} HP`);
+  check('summoned snowman greets the player', bot.greetT > 0 && bot.activity.includes('машет'));
+  const close = projectPoint(
+    new Vector3(bot.position.x, bot.position.y + 2, bot.position.z),
+    rig.camera, 1280, 720,
+  );
+  check('summoned snowman fills the middle of the frame',
+    close.onScreen && Math.abs(close.x - 640) < 140,
+    `${Math.round(close.x)}, ${Math.round(close.y)}`);
+  check('summoned snowman faces the player', Math.abs(bot.yaw - Math.PI) < 0.15,
+    bot.yaw.toFixed(2));
 }
 
 // ---------------------------------------------------------------------------

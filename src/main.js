@@ -25,6 +25,7 @@ import { SnowballSystem } from './gameplay/snowballs.js';
 import { GameSession } from './gameplay/gameSession.js';
 import { SnowBot } from './entities/snowBot.js';
 import { Hud } from './ui/hud.js';
+import { projectPoint } from './ui/targetMarker.js';
 
 // ---------------------------------------------------------------------------
 // DOM
@@ -37,6 +38,18 @@ const loadingEl = document.getElementById('loading');
 const startBtn = document.getElementById('startBtn');
 const resumeBtn = document.getElementById('resumeBtn');
 const restartBtn = document.getElementById('restartBtn');
+const errorBanner = document.getElementById('errorBanner');
+const botMarkerEl = document.getElementById('botMarker');
+const botMarkerDistEl = document.getElementById('botMarkerDist');
+
+/** Любая ошибка на экране — молча падать нельзя. */
+function showError(message) {
+  if (!errorBanner) return;
+  errorBanner.textContent = `Ошибка: ${message}`;
+  errorBanner.classList.remove('hidden');
+}
+window.addEventListener('error', (event) => showError(event.message || 'неизвестная'));
+window.addEventListener('unhandledrejection', (event) => showError(String(event.reason)));
 
 const hud = new Hud();
 const sfx = new Sfx();
@@ -146,15 +159,22 @@ const snowballs = new SnowballSystem(scene, fx, sfx, { world });
 const inventory = new SnowInventory();
 
 // Тестовый бот: снеговик, который умеет всё то же, что и игрок.
-const bot = new SnowBot(scene, {
-  supplies,
-  world,
-  snowballs,
-  fx,
-  sfx,
-  shadow: shadowGenerator,
-  spawn: { x: 1, z: 3.4 },
-});
+// Если он почему-то не соберётся — игра live останется, а причина будет на экране.
+let bot = null;
+try {
+  bot = new SnowBot(scene, {
+    supplies,
+    world,
+    snowballs,
+    fx,
+    sfx,
+    shadow: shadowGenerator,
+    spawn: { x: 1, z: 3.4 },
+  });
+} catch (error) {
+  console.error('Снеговик не создался', error);
+  showError(`снеговик не создался: ${error.message}`);
+}
 
 const session = new GameSession({
   input,
@@ -225,6 +245,36 @@ engine.onContextLostObservable.add(() =>
 // frame
 // ---------------------------------------------------------------------------
 
+const _markerPoint = new Vector3();
+
+/** Маркер над снеговиком: видно, где он, даже если он далеко или за сугробом. */
+function updateBotMarker() {
+  if (!botMarkerEl) return;
+  const show = Boolean(bot && session.active);
+  if (!show) {
+    botMarkerEl.classList.add('hidden');
+    return;
+  }
+  _markerPoint.copyFrom(bot.position);
+  _markerPoint.y += 2.7;
+  const width = engine.getRenderWidth();
+  const height = engine.getRenderHeight();
+  const p = projectPoint(_markerPoint, cameraRig.camera, width, height);
+  if (!p.onScreen) {
+    botMarkerEl.classList.add('hidden');
+    return;
+  }
+  botMarkerEl.classList.remove('hidden');
+  botMarkerEl.style.left = `${Math.round(p.x)}px`;
+  botMarkerEl.style.top = `${Math.round(p.y)}px`;
+  const dx = bot.position.x - player.position.x;
+  const dz = bot.position.z - player.position.z;
+  const label = `${Math.round(Math.hypot(dx, dz))} м`;
+  if (botMarkerDistEl && botMarkerDistEl.textContent !== label) {
+    botMarkerDistEl.textContent = label;
+  }
+}
+
 function updateSunAnchor() {
   sun.position.set(
     player.position.x - sunDirection.x * 210,
@@ -262,6 +312,7 @@ engine.runRenderLoop(() => {
   }
 
   fx.update(dt);
+  updateBotMarker();
   sky.update(dt, cameraRig.camera.position);
   hud.showLockHint(input.fallback && !input.locked && session.active);
   scene.render();
