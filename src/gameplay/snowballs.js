@@ -49,7 +49,7 @@ export class SnowballSystem {
 
       let trail = null;
       try {
-        trail = new TrailMesh(`snowTrail_${i}`, mesh, scene, 0.28, 14, false);
+        trail = new TrailMesh(`snowTrail_${i}`, mesh, scene, 0.18, 16, false);
         trail.isPickable = false;
         const trailMat = new StandardMaterial(`snowTrailMat${i}`, scene);
         trailMat.diffuseColor = new Color3(0.95, 0.98, 1);
