@@ -14,11 +14,13 @@ import { Input } from './core/input.js';
 import { createTerrain } from './world/terrain.js';
 import { createSky } from './world/sky.js';
 import { createScenery } from './world/scenery.js';
-import { Player } from './entities/player.js';
-import { ThirdPersonCamera } from './camera/thirdPersonCamera.js';
+import { PlayerController } from './entities/player.js';
+import { ViewModel } from './entities/viewModel.js';
+import { FirstPersonCameraRig } from './camera/firstPersonCamera.js';
 import { SnowFx } from './fx/snowFx.js';
 import { Sfx } from './fx/audio.js';
-import { SnowmanField, TARGET_CLEARINGS } from './gameplay/targets.js';
+import { SnowInventory } from './gameplay/inventory.js';
+import { SupplyField } from './gameplay/supplies.js';
 import { SnowballSystem } from './gameplay/snowballs.js';
 import { GameSession } from './gameplay/gameSession.js';
 import { Hud } from './ui/hud.js';
@@ -35,11 +37,10 @@ const startBtn = document.getElementById('startBtn');
 const resumeBtn = document.getElementById('resumeBtn');
 const restartBtn = document.getElementById('restartBtn');
 
-const _fxPos = new Vector3();
-
 const hud = new Hud();
 const sfx = new Sfx();
 const input = new Input(canvas);
+const _fxPos = new Vector3();
 
 // ---------------------------------------------------------------------------
 // engine / scene
@@ -48,11 +49,7 @@ const input = new Input(canvas);
 const engine = new Engine(
   canvas,
   true,
-  {
-    stencil: true,
-    preserveDrawingBuffer: false,
-    powerPreference: 'high-performance',
-  },
+  { stencil: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' },
   false,
 );
 
@@ -64,6 +61,8 @@ scene.fogMode = Scene.FOGMODE_EXP2;
 scene.fogDensity = 0.0047;
 scene.fogColor = new Color3(0.79, 0.87, 0.97);
 scene.skipPointerMovePicking = true;
+// Рендер-группа 1 — руки перед глазами: чистый буфер глубины, без обрезки о снег.
+scene.setRenderingAutoClearDepthStencil(1, true, true, false);
 
 // ---------------------------------------------------------------------------
 // lights
@@ -104,13 +103,26 @@ shadowGenerator.darkness = 0.45;
 
 const sky = createSky(scene, sunWorldDirection);
 createTerrain(scene);
-const scenery = createScenery(scene, shadowGenerator, { clearings: TARGET_CLEARINGS });
+const scenery = createScenery(scene, shadowGenerator);
+const supplies = new SupplyField(scene, { circles: scenery.circles, boxes: scenery.boxes });
+// Целые глыбы льда — тоже препятствия для игрока.
+const world = { circles: [...scenery.circles, ...supplies.playerColliders], boxes: scenery.boxes };
+for (const slab of supplies.slabs) if (slab.mesh) shadowGenerator.addShadowCaster(slab.mesh);
+for (const pebble of supplies.pebbles) if (pebble.mesh) shadowGenerator.addShadowCaster(pebble.mesh);
+
 const fx = new SnowFx(scene);
 
-const player = new Player(scene, shadowGenerator);
+const player = new PlayerController();
 player.spawn(0, 0);
+
+const cameraRig = new FirstPersonCameraRig(scene);
+cameraRig.yaw = 0;
+cameraRig.pitch = -0.05;
+
+const viewModel = new ViewModel(scene, cameraRig.camera);
+
 player.onStep = (position, side) => {
-  fx.footprint(position, player.facing, side);
+  fx.footprint(position, cameraRig.yaw, side);
   sfx.step();
   if (player.speed > 8.4) {
     _fxPos.copyFrom(position);
@@ -118,10 +130,6 @@ player.onStep = (position, side) => {
     fx.burst(_fxPos, 3, false);
   }
 };
-
-const cameraRig = new ThirdPersonCamera(scene);
-cameraRig.yaw = 0;
-cameraRig.pitch = -0.08;
 
 const pipeline = new DefaultRenderingPipeline('defaultPipeline', false, scene, [cameraRig.camera]);
 pipeline.fxaaEnabled = true;
@@ -133,27 +141,22 @@ pipeline.bloomScale = 0.5;
 pipeline.imageProcessing.contrast = 1.06;
 pipeline.imageProcessing.exposure = 1.02;
 
-const targets = new SnowmanField(scene, shadowGenerator, fx, sfx, () => {});
-const snowballs = new SnowballSystem(
-  scene,
-  fx,
-  sfx,
-  { circles: scenery.circles, boxes: scenery.boxes },
-  targets,
-  () => {},
-);
+const snowballs = new SnowballSystem(scene, fx, sfx, { world });
+const inventory = new SnowInventory();
 
 const session = new GameSession({
   input,
   player,
   cameraRig,
+  viewModel,
   snowballs,
-  targets,
+  inventory,
+  supplies,
   fx,
   sfx,
   hud,
-  scenery,
-  world: { circles: scenery.circles, boxes: scenery.boxes },
+  world,
+  mounds: scenery.mounds,
 });
 
 // ---------------------------------------------------------------------------
@@ -166,9 +169,7 @@ function beginGame() {
   pauseEl.classList.add('hidden');
   session.begin();
   input.requestLock();
-  if (session.state.throws === 0) {
-    hud.toast('ЛКМ — лепи снежок, отпусти — бросок', 2800);
-  }
+  hud.toast('Зажми F — нагреби снега, затем ЛКМ лепи и брось', 3200);
 }
 
 function pauseGame() {
@@ -195,15 +196,20 @@ restartBtn.addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.code !== 'Escape') return;
-  if (!session.active && !pauseEl.classList.contains('hidden') && input.fallback) {
-    resumeGame();
+  if (e.code === 'KeyM' && session.active) {
+    sfx.toggle();
+    hud.toast(sfx.enabled ? 'Звук включён' : 'Звук выключен', 1200);
+    return;
   }
+  if (e.code !== 'Escape') return;
+  if (!session.active && !pauseEl.classList.contains('hidden') && input.fallback) resumeGame();
 });
 
 window.addEventListener('resize', () => engine.resize());
 window.addEventListener('contextmenu', (e) => e.preventDefault());
-engine.onContextLostObservable.add(() => hud.toast('Контекст WebGL потерян — обнови страницу', 6000));
+engine.onContextLostObservable.add(() =>
+  hud.toast('Контекст WebGL потерян — обнови страницу', 6000),
+);
 
 // ---------------------------------------------------------------------------
 // frame
@@ -229,22 +235,25 @@ engine.runRenderLoop(() => {
       _fxPos.y += 0.1;
       fx.burst(_fxPos, 7, false);
     }
+    fx.handSprayUpdate(player.position, player.speed > 7.6);
   } else {
-    // Start screen gets a slow cinematic orbit; pause keeps the camera still.
+    // На стартовом экране — медленный осмотр карты; на паузе камера стоит.
     const onStartScreen = !menuEl.classList.contains('hidden');
     if (onStartScreen) {
-      cameraRig.yaw += dt * 0.055;
-      cameraRig.pitch = -0.08;
+      cameraRig.yaw += dt * 0.05;
+      cameraRig.pitch = -0.05;
     }
-    cameraRig.update(dt, player.position, input, false);
-    targets.update(dt);
-    fx.update(dt);
-    fx.handSprayUpdate(player.position, false, 0);
+    cameraRig.updateLook(dt, null);
+    cameraRig.updateTransform(dt, player);
+    fx.handSprayUpdate(player.position, false);
+    viewModel.sync({ mode: 'idle', charge: 0, load: 0, kind: 'plain', item: null });
+    viewModel.update(dt);
+    supplies.update(dt, null, false, false);
   }
 
+  fx.update(dt);
   sky.update(dt, cameraRig.camera.position);
   hud.showLockHint(input.fallback && !input.locked && session.active);
-  hud.update(dt);
   scene.render();
   input.endFrame();
 });

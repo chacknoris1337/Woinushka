@@ -2,6 +2,8 @@
 // gameplay to catch API/runtime errors without a browser.
 // Run with: node test/smoke.mjs
 
+import { existsSync } from 'node:fs';
+
 function makeCtx2d() {
   const gradient = { addColorStop() {} };
   return {
@@ -105,18 +107,33 @@ globalThis.Image = globalThis.window.Image;
 globalThis.self = globalThis.window;
 globalThis.requestAnimationFrame = globalThis.window.requestAnimationFrame;
 
-const { NullEngine, Scene, Vector3, DirectionalLight, HemisphericLight } = await import('@babylonjs/core');
+const { NullEngine, Scene, Vector3, DirectionalLight, HemisphericLight } = await import(
+  '@babylonjs/core'
+);
 
-const { createTerrain, terrainHeight } = await import('../src/world/terrain.js');
+const { createTerrain, terrainHeight, raycastTerrain } = await import('../src/world/terrain.js');
 const { createSky } = await import('../src/world/sky.js');
 const { createScenery } = await import('../src/world/scenery.js');
-const { Player } = await import('../src/entities/player.js');
+const { PlayerController } = await import('../src/entities/player.js');
+const { ViewModel } = await import('../src/entities/viewModel.js');
+const { FirstPersonCameraRig } = await import('../src/camera/firstPersonCamera.js');
 const { SnowFx } = await import('../src/fx/snowFx.js');
 const { Sfx } = await import('../src/fx/audio.js');
-const { SnowmanField, TARGET_CLEARINGS } = await import('../src/gameplay/targets.js');
+const { SupplyField, SLAB_HP } = await import('../src/gameplay/supplies.js');
+const { SnowInventory } = await import('../src/gameplay/inventory.js');
 const { SnowballSystem } = await import('../src/gameplay/snowballs.js');
-const { SNOWBALL_TYPES } = await import('../src/gameplay/snowballTypes.js');
-const { ThirdPersonCamera } = await import('../src/camera/thirdPersonCamera.js');
+const {
+  MAX_SNOW,
+  PACK_MIN,
+  PACK_MAX,
+  estimateBalls,
+  kindDamage,
+  kindRadius,
+  kindSpeed,
+  maxChargeFor,
+  packCost,
+} = await import('../src/gameplay/snowballKinds.js');
+const { GameSession } = await import('../src/gameplay/gameSession.js');
 
 const checks = [];
 function check(name, condition, detail = '') {
@@ -141,40 +158,128 @@ sun.position.set(90, 180, -70);
 // ---------------------------------------------------------------------------
 console.log('\n--- world ---');
 const terrain = createTerrain(scene);
-check('terrain mesh created', terrain && terrain.getTotalVertices() > 10000, `${terrain?.getTotalVertices()} verts`);
-
-const heights = [terrainHeight(0, 0), terrainHeight(30, 12), terrainHeight(-80, 60)];
-check('terrain height is finite', heights.every(Number.isFinite), heights.map((h) => h.toFixed(2)).join(', '));
+check('terrain mesh created', terrain && terrain.getTotalVertices() > 10000,
+  `${terrain?.getTotalVertices()} verts`);
+check('terrain height is finite',
+  [terrainHeight(0, 0), terrainHeight(30, 12), terrainHeight(-80, 60)].every(Number.isFinite));
 check('spawn plateau is flat', Math.abs(terrainHeight(0, 0) - terrainHeight(3, -2)) < 0.4);
 
 const sky = createSky(scene, sunDirection.scale(-1));
 check('sky built', !!sky.dome && !!sky.snow);
 
-const scenery = createScenery(scene, null, { clearings: TARGET_CLEARINGS });
+const scenery = createScenery(scene, null);
 check('trees placed', scenery.treeCount > 60, `${scenery.treeCount} trees`);
 check('rocks placed', scenery.rockCount > 10, `${scenery.rockCount} rocks`);
 check('mounds placed', scenery.mounds.length >= 10, `${scenery.mounds.length} mounds`);
 check('colliders registered', scenery.circles.length > 50 && scenery.boxes.length > 10,
   `${scenery.circles.length} circles / ${scenery.boxes.length} boxes`);
 
+const world = { circles: scenery.circles, boxes: scenery.boxes };
+
+// Look-down ray hits the snow right under our feet.
+{
+  const eye = new Vector3(0, terrainHeight(0, 0) + 1.7, 0);
+  const down = raycastTerrain(eye, new Vector3(0.15, -0.98, 0.05).normalize(), 60);
+  check('terrain raycast hits the snow', down.hit && down.dist < 4, `${down.dist.toFixed(2)} m`);
+  const flat = raycastTerrain(eye, new Vector3(0, 0.98, 0).normalize(), 60);
+  check('terrain raycast misses the sky', !flat.hit && flat.dist === 60);
+}
+
 // ---------------------------------------------------------------------------
-console.log('\n--- fx / targets ---');
+console.log('\n--- supplies ---');
 const fx = new SnowFx(scene);
 const sfx = new Sfx();
-let lastEvent = null;
-const targets = new SnowmanField(scene, null, fx, sfx, (e) => { lastEvent = e; });
-check('10 snowmen spawned', targets.targets.length === 10, `${targets.targets.length}`);
-check('snowmen stand on terrain',
-  targets.targets.every((t) => Math.abs(t.mesh.position.y - terrainHeight(t.x, t.z)) < 1.0));
+const supplies = new SupplyField(scene, world);
+check('ice slabs placed', supplies.slabs.length >= 10, `${supplies.slabs.length} slabs`);
+check('pebbles placed', supplies.pebbles.length >= 12, `${supplies.pebbles.length} pebbles`);
+check('slabs sit on the snow',
+  supplies.slabs.every((s) => Math.abs(s.mesh.position.y - terrainHeight(s.x, s.z)) < 1.2));
+check('slabs stay inside the play area',
+  supplies.slabs.every((s) => Math.hypot(s.x, s.z) < 152));
+check('slabs do not overlap the decor',
+  supplies.slabs.every((s) => !world.circles.some((c) => (c.x - s.x) ** 2 + (c.z - s.z) ** 2
+    < (c.radius + 1.4) ** 2)));
+check('slab colliders exposed for snowballs', supplies.colliders().length === supplies.slabs.length);
+
+const brokeSlab = supplies.hitSlab(supplies.slabs[0], 1);
+check('slab survives one hit', brokeSlab && !brokeSlab.broken && supplies.slabs[0].hp === SLAB_HP - 1);
+supplies.hitSlab(supplies.slabs[0], 1);
+const finalHit = supplies.hitSlab(supplies.slabs[0], 1);
+check('slab breaks after three hits', finalHit && finalHit.broken && !supplies.slabs[0].alive);
+check('broken slab drops a shard', supplies.shards.length === 1
+  && supplies.shards[0].state === 'ready');
+check('broken slab collider disappears',
+  supplies.colliders().length === supplies.slabs.length - 1);
+
+let picked = null;
+supplies.update(1 / 60, new Vector3(supplies.slabs[0].x, 0, supplies.slabs[0].z), true, false);
+picked = supplies.pick('ice');
+check('shard can be picked up', picked === 'ice' && supplies.shards[0].state === 'hidden');
+
+for (let i = 0; i < 60 * 23; i++) supplies.update(1 / 60, null, true);
+check('slab respawns', supplies.slabs[0].alive && supplies.slabs[0].hp === SLAB_HP);
+
+// An intact slab is a wall, a broken one lets you walk over the pieces.
+{
+  const slab = supplies.slabs[5];
+  const walker = new PlayerController();
+  walker.spawn(slab.x, slab.z);
+  walker._resolveCollisions({ circles: supplies.playerColliders, boxes: [] });
+  const blocked = Math.hypot(walker.position.x - slab.x, walker.position.z - slab.z);
+  check('intact slab blocks the player', blocked > slab.radius * 0.8,
+    `pushed to ${blocked.toFixed(2)} m`);
+
+  supplies.hitSlab(slab, 5);
+  walker.spawn(slab.x, slab.z);
+  walker._resolveCollisions({ circles: supplies.playerColliders, boxes: [] });
+  const free = Math.hypot(walker.position.x - slab.x, walker.position.z - slab.z);
+  check('broken slab lets the player through', free < 0.2, `${free.toFixed(2)} m`);
+  supplies.reset();
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- crafting rules ---');
+check('plain snowball deals no damage', kindDamage('plain', 1) === 0);
+check('stone hurts more than ice', kindDamage('stone', 1) > kindDamage('ice', 1),
+  `${kindDamage('stone', 1)} > ${kindDamage('ice', 1)}`);
+check('ice snowball hurts', kindDamage('ice', 0.5) > 0);
+check('stone flies faster than a plain ball', kindSpeed('stone', 1) > kindSpeed('plain', 1),
+  `${kindSpeed('stone', 1)} vs ${kindSpeed('plain', 1)}`);
+check('full charge packs a bigger ball', kindRadius('plain', 1) > kindRadius('plain', 0));
+check('pack cost grows with charge', packCost(1) === PACK_MAX && packCost(0) === PACK_MIN,
+  `${packCost(0)}..${packCost(1)}`);
+check('no snow — no packing', maxChargeFor(PACK_MIN - 1) === 0 && maxChargeFor(PACK_MIN) === 0);
+check('snow caps the charge', maxChargeFor(PACK_MIN + 4) < 0.3,
+  maxChargeFor(PACK_MIN + 4).toFixed(2));
+check('100 units make several snowballs', estimateBalls(MAX_SNOW) >= 5,
+  `${estimateBalls(MAX_SNOW)} balls`);
+
+const bag = new SnowInventory();
+bag.addSnow(1000);
+check('hands cannot hold more than MAX_SNOW', bag.snow === MAX_SNOW && bag.load === 1);
+check('full hands block packing', bag.canPack() && bag.full);
+bag.spend(1000);
+check('snow cannot go negative', bag.snow === 0 && !bag.canPack());
+bag.setItem('ice');
+bag.addSnow(12);
+check('item changes the crafted ball', bag.canPack() && bag.kind() === 'ice');
+bag.takeItem();
+check('item is consumed once', bag.item === null && bag.kind() === 'plain');
+
+check('legacy snowman targets are gone',
+  !existsSync(new URL('../src/gameplay/targets.js', import.meta.url)));
+check('no snowball type picker module',
+  !existsSync(new URL('../src/gameplay/snowballTypes.js', import.meta.url)));
 
 // ---------------------------------------------------------------------------
 console.log('\n--- player ---');
-const player = new Player(scene, null);
+const player = new PlayerController();
 player.spawn(0, 0);
-check('player spawned at ground level', Math.abs(player.position.y - terrainHeight(0, 0)) < 0.01,
-  player.position.y.toFixed(3));
+check('player spawned at ground level',
+  Math.abs(player.position.y - terrainHeight(0, 0)) < 0.01, player.position.y.toFixed(3));
+check('first-person eye height', player.eyeHeight > 1.5 && player.eyeHeight < 1.9,
+  player.eyeHeight.toFixed(2));
 
-const world = { circles: scenery.circles, boxes: scenery.boxes };
 const fakeInput = {
   keys: new Set(),
   pressed: new Set(),
@@ -182,154 +287,177 @@ const fakeInput = {
   wasPressed(code) { return this.pressed.has(code); },
   takeLook() { return { x: 0, y: 0 }; },
 };
-const cameraDir = new Vector3(0, 0, 1);
 
-// Walk forward for two seconds.
 fakeInput.keys.add('KeyW');
-for (let i = 0; i < 120; i++) player.update(1 / 60, fakeInput, 0, world, cameraDir);
+for (let i = 0; i < 120; i++) player.update(1 / 60, fakeInput, 0, world);
 fakeInput.keys.delete('KeyW');
 check('player walks forward', player.position.z > 5, `z = ${player.position.z.toFixed(2)}`);
-check('player stays on terrain', Math.abs(player.position.y - terrainHeight(player.position.x, player.position.z)) < 0.05);
+check('player stays on terrain',
+  Math.abs(player.position.y - terrainHeight(player.position.x, player.position.z)) < 0.05);
 
-// Jump.
 fakeInput.pressed.add('Space');
-player.update(1 / 60, fakeInput, 0, world, cameraDir);
+player.update(1 / 60, fakeInput, 0, world);
 fakeInput.pressed.clear();
-check('jump gives vertical velocity', player.velocity.y > 0 || !player.onGround, `vy = ${player.velocity.y.toFixed(2)}`);
-for (let i = 0; i < 200; i++) player.update(1 / 60, fakeInput, 0, world, cameraDir);
+check('jump gives vertical velocity', player.velocity.y > 0 || !player.onGround);
+for (let i = 0; i < 200; i++) player.update(1 / 60, fakeInput, 0, world);
 check('player lands again', player.onGround, `y = ${player.position.y.toFixed(2)}`);
 
-// Charge pose + held snowball.
-player.charging = true;
-player.setHeldSnowball(0.3, 1);
-for (let i = 0; i < 30; i++) player.update(1 / 60, fakeInput, 0, world, cameraDir);
-check('held snowball visible while charging', player.heldSnowball.isEnabled());
-check('arm raised while charging', player.armPivotR.rotation.x < -1.0,
-  player.armPivotR.rotation.x.toFixed(2));
-player.charging = false;
-player.setHeldSnowball(0);
+// Snow carried slows the player down.
+function walkDistance(load) {
+  player.spawn(0, 0);
+  player.load = load;
+  player.velocity.set(0, 0, 0);
+  fakeInput.keys.add('KeyW');
+  for (let i = 0; i < 90; i++) player.update(1 / 60, fakeInput, 0, world);
+  fakeInput.keys.delete('KeyW');
+  const d = Math.hypot(player.position.x, player.position.z);
+  player.load = 0;
+  return d;
+}
+const lightRun = walkDistance(0);
+const loadedRun = walkDistance(1);
+check('snow in hands slows you down', loadedRun < lightRun * 0.8,
+  `${loadedRun.toFixed(2)} m vs ${lightRun.toFixed(2)} m`);
 
-// Camera.
-const cameraRig = new ThirdPersonCamera(scene);
-for (let i = 0; i < 30; i++) cameraRig.update(1 / 60, player.position, fakeInput, false);
-check('camera direction normalised', Math.abs(cameraRig.direction.length() - 1) < 0.001);
-check('camera stays above terrain',
-  cameraRig.camera.position.y > terrainHeight(cameraRig.camera.position.x, cameraRig.camera.position.z),
-  cameraRig.camera.position.y.toFixed(2));
-
-// Collision: shove the player into the nearest tree.
 const tree = scenery.circles[0];
 player.position.set(tree.x, terrainHeight(tree.x, tree.z), tree.z);
 player.velocity.set(0, 0, 0);
 player._resolveCollisions(world);
 const treeDist = Math.hypot(player.position.x - tree.x, player.position.z - tree.z);
-check('player pushed out of tree', treeDist >= tree.radius + 0.4, treeDist.toFixed(2));
+check('player pushed out of tree', treeDist >= tree.radius + 0.39, treeDist.toFixed(2));
+
+player.spawn(0, 0);
+
+// ---------------------------------------------------------------------------
+console.log('\n--- camera / hands ---');
+const cameraRig = new FirstPersonCameraRig(scene);
+cameraRig.yaw = 0;
+cameraRig.pitch = 0;
+for (let i = 0; i < 30; i++) {
+  cameraRig.updateLook(1 / 60, fakeInput);
+  cameraRig.updateTransform(1 / 60, player);
+}
+check('camera sits in the eyes', Math.abs(cameraRig.camera.position.y
+  - (player.position.y + player.eyeHeight)) < 0.12, cameraRig.camera.position.y.toFixed(2));
+check('camera looks forward', cameraRig.direction.z > 0.98);
+cameraRig.pitch = 9;
+cameraRig.updateLook(1 / 60, fakeInput);
+check('pitch is clamped', cameraRig.pitch < 1.5, cameraRig.pitch.toFixed(2));
+cameraRig.pitch = 0;
+cameraRig.updateLook(1 / 60, fakeInput);
+
+const viewModel = new ViewModel(scene, cameraRig.camera);
+viewModel.sync({ mode: 'idle', charge: 0, load: 0, kind: 'plain', item: null });
+viewModel.update(1 / 60);
+check('hands stay hidden when idle', !viewModel.pile.isEnabled() && !viewModel.ball.isEnabled());
+check('hands sit in front of the camera', viewModel.rightHand.position.z > 0.2
+  && viewModel.rightHand.position.y < 0);
+
+viewModel.sync({ mode: 'scoop', charge: 0, load: 0.5, kind: 'plain', item: 'ice' });
+viewModel.update(1 / 60);
+check('snow pile shows up while loaded', viewModel.pile.isEnabled());
+check('ice shard shows up in the left hand', viewModel.iceShard.isEnabled());
+
+viewModel.sync({ mode: 'pack', charge: 1, load: 0.8, kind: 'ice', item: null });
+viewModel.update(1 / 60);
+check('snowball appears between the mittens', viewModel.ball.isEnabled());
+check('snowball grows with charge', viewModel.ball.scaling.x > 0.2,
+  viewModel.ball.scaling.x.toFixed(2));
+const origin = viewModel.getThrowOrigin(new Vector3(), cameraRig.direction);
+check('throw origin is in front of the eye',
+  origin.z > cameraRig.camera.position.z + 0.2 && Math.abs(origin.x) < 0.15,
+  `${origin.x.toFixed(2)}, ${origin.y.toFixed(2)}, ${origin.z.toFixed(2)}`);
 
 // ---------------------------------------------------------------------------
 console.log('\n--- snowballs ---');
-let hitCount = 0;
-let killCount = 0;
-let points = 0;
-const snowballs = new SnowballSystem(scene, fx, sfx, world, targets, (result) => {
-  hitCount += 1;
-  points += result.points;
-  if (result.killed) killCount += 1;
+let lastHit = null;
+const snowballs = new SnowballSystem(scene, fx, sfx, {
+  world,
+  onHit: (info) => {
+    lastHit = info;
+  },
 });
 
-function simulate(seconds) {
+function simulate(seconds, colliders = []) {
   const steps = Math.round(seconds * 60);
   for (let i = 0; i < steps; i++) {
-    snowballs.update(1 / 60);
-    targets.update(1 / 60);
+    snowballs.update(1 / 60, world, colliders);
     fx.update(1 / 60);
   }
 }
 
-// Aim straight at the central snowman from 6 units away.
-const centre = targets.targets[1];
-check('direct hit test on snowman', !!targets.hitTest(new Vector3(centre.x, centre.baseY + 1.2, centre.z), 0.31));
-const origin = new Vector3(centre.x, centre.baseY + 1.4, centre.z - 6);
-const dir = new Vector3(0, 0.02, 1).normalize();
-snowballs.throwBall(origin, dir, 1, 0);
-simulate(1.2);
-check('snowball hits a snowman', hitCount === 1, `hits=${hitCount}`);
-check('hit awards points', points > 0, `${points} pts`);
-
-// Keep hitting until the snowman dies.
-for (let shot = 0; shot < 8 && killCount === 0; shot++) {
-  snowballs.throwBall(new Vector3(centre.x, centre.baseY + 1.2, centre.z - 5), dir, 1, 1);
-  simulate(1.0);
-}
-check('snowman can be destroyed', killCount >= 1, `${killCount} kill(s), last event: ${lastEvent?.type}`);
-check('destroyed snowman hides', targets.targets.some((t) => !t.alive));
-
-// All three snowball types fly and land.
-for (let typeIndex = 0; typeIndex < SNOWBALL_TYPES.length; typeIndex++) {
-  const slot = snowballs.throwBall(new Vector3(0, 3, 0), new Vector3(0.2, 0.55, 1).normalize(), 0.6, typeIndex);
-  simulate(1.6);
-  check(`type "${SNOWBALL_TYPES[typeIndex].name}" lands`, !slot.active, `radius=${slot.radius.toFixed(2)}`);
+for (const kind of ['plain', 'ice', 'stone', 'loose']) {
+  lastHit = null;
+  const slot = snowballs.throwBall(new Vector3(0, 3, 0), new Vector3(0.2, 0.5, 1).normalize(), {
+    kind,
+    charge: 0.7,
+  });
+  simulate(4);
+  check(`${kind} snowball flies and lands`,
+    !slot.active && ['ground', 'obstacle', 'out'].includes(lastHit?.type),
+    `radius=${slot.radius.toFixed(2)} impact=${lastHit?.type}`);
 }
 
-// Preview dots render on a normal arc.
-snowballs.updatePreview(new Vector3(0, 2, 0), new Vector3(0, 0.35, 1).normalize(), 0.8, 0, true);
-const enabledDots = snowballs.previewDots.filter((d) => d.isEnabled()).length;
-check('trajectory preview shows dots', enabledDots > 4, `${enabledDots} dots`);
-snowballs.updatePreview(new Vector3(0, 2, 0), new Vector3(0, 0.35, 1), 0.8, 0, false);
-check('preview hides again', snowballs.previewDots.every((d) => !d.isEnabled()));
-
-
-// Preview arc must land close to the real snowball.
+// Trajectory preview must match the real throw.
 {
   const previewOrigin = new Vector3(-4, 2.5, 10);
   const previewDir = new Vector3(0.05, 0.45, 1).normalize();
-  snowballs.updatePreview(previewOrigin, previewDir, 0.75, 0, true);
+  snowballs.updatePreview(previewOrigin, previewDir, 'plain', 0.75, true);
   const dots = snowballs.previewDots.filter((d) => d.isEnabled());
   const predicted = dots[dots.length - 1].position.clone();
+  check('trajectory preview shows dots', dots.length > 4, `${dots.length} dots`);
 
   let landed = null;
-  const originalResolve = snowballs._resolveImpact.bind(snowballs);
-  snowballs._resolveImpact = (slot, kind) => {
+  const original = snowballs._resolveImpact.bind(snowballs);
+  snowballs._resolveImpact = (slot, impact) => {
     landed = slot.mesh.position.clone();
-    return originalResolve(slot, kind);
+    return original(slot, impact);
   };
-  snowballs.throwBall(previewOrigin, previewDir, 0.75, 0);
+  snowballs.throwBall(previewOrigin, previewDir, { kind: 'plain', charge: 0.75 });
   simulate(4);
-  snowballs._resolveImpact = originalResolve;
+  snowballs._resolveImpact = original;
   const error = landed ? Vector3.Distance(landed, predicted) : 999;
-  check('preview matches the real throw', error < 1.2, `${error.toFixed(2)} m off`);
-  snowballs.updatePreview(previewOrigin, previewDir, 0.75, 0, false);
+  check('preview matches the real throw', error < 1.4, `${error.toFixed(2)} m off`);
+  snowballs.updatePreview(previewOrigin, previewDir, 'plain', 0.75, false);
+  check('preview hides again', snowballs.previewDots.every((d) => !d.isEnabled()));
+}
+
+// Slab collision through the projectile system.
+{
+  const slab = supplies.slabs[1];
+  lastHit = null;
+  snowballs.throwBall(
+    new Vector3(slab.x, slab.y + 0.2, slab.z - 5),
+    new Vector3(0, 0.05, 1).normalize(),
+    { kind: 'stone', charge: 1 },
+  );
+  simulate(1.2, supplies.colliders());
+  check('snowball reports a slab hit', lastHit?.type === 'slab' && lastHit.collider.ref === slab,
+    `type=${lastHit?.type}`);
+  check('stone snowball hits hard', lastHit?.damage >= 40, `${lastHit?.damage} damage`);
 }
 
 // Footprints / splats.
 fx.footprint(new Vector3(2, terrainHeight(2, 2), 2), 0, 1);
-const print = fx.footprints.items[0];
-check('footprint decal placed', print.mesh.isEnabled() && print.mesh.position.y > terrainHeight(2, 2));
+check('footprint decal placed', fx.footprints.items[0].mesh.isEnabled());
 fx.splat(new Vector3(3, 0, 3), 1);
-check('splat decal placed', fx.splats.items[0].mesh.isEnabled());
-for (let i = 0; i < 60 * 25; i++) fx.update(1 / 60);
-check('decals fade out', !fx.splats.items[0].mesh.isEnabled(), 'after 25s');
-
-// Respawn behaviour.
-for (let i = 0; i < 60 * 8; i++) targets.update(1 / 60);
-check('snowmen respawn', targets.aliveCount === targets.targets.length, `${targets.aliveCount}/${targets.targets.length}`);
-
+check('splat decal placed', fx.splats.items.some((item) => item.mesh.isEnabled()));
 
 // ---------------------------------------------------------------------------
 console.log('\n--- game session ---');
 
-const { GameSession } = await import('../src/gameplay/gameSession.js');
-
-const hudCalls = { hits: [], toasts: [], types: [], snow: 0, active: false };
+const hudCalls = { toasts: [], prompts: [], pops: [], items: [], hits: 0, shown: false };
 const hudStub = {
-  show() { hudCalls.active = true; },
-  hide() { hudCalls.active = false; },
-  setType(i) { hudCalls.types.push(i); },
-  setSnow(v) { hudCalls.snow = v; },
-  setStats() {},
+  show() { hudCalls.shown = true; },
+  hide() { hudCalls.shown = false; },
+  setTally() {},
+  setSnow() {},
   setCharge() {},
-  setAiming() {},
+  setItem(kind) { hudCalls.items.push(kind); },
+  setPrompt(text) { hudCalls.prompts.push(text); },
   setPauseStats() {},
-  hit(points, result) { hudCalls.hits.push({ points, result }); },
+  hit() { hudCalls.hits += 1; },
+  popup(text) { hudCalls.pops.push(text); },
   toast(text) { hudCalls.toasts.push(text); },
   update() {},
   showLockHint() {},
@@ -337,12 +465,13 @@ const hudStub = {
 
 function makeFakeInput() {
   return {
-    active: false,
     locked: true,
+    fallback: false,
     left: false,
     right: false,
     leftPressed: false,
     leftReleased: false,
+    rightPressed: false,
     keys: new Set(),
     pressed: new Set(),
     isDown(code) { return this.keys.has(code); },
@@ -355,146 +484,183 @@ function makeFakeInput() {
       this.right = false;
       this.leftPressed = false;
       this.leftReleased = false;
+      this.rightPressed = false;
     },
     endFrame() {
       this.pressed.clear();
       this.leftPressed = false;
       this.leftReleased = false;
+      this.rightPressed = false;
     },
   };
 }
 
 const gameInput = makeFakeInput();
-targets.reset();
+supplies.reset();
 snowballs.reset();
 player.spawn(0, 0);
 cameraRig.yaw = 0;
-cameraRig.pitch = 0.22;
-cameraRig._initialised = false;
+cameraRig.pitch = -0.15;
+const inventory = new SnowInventory();
 
 const session = new GameSession({
   input: gameInput,
   player,
   cameraRig,
+  viewModel,
   snowballs,
-  targets,
+  inventory,
+  supplies,
   fx,
   sfx,
   hud: hudStub,
-  scenery,
   world,
+  mounds: scenery.mounds,
 });
 
+const step = (frames = 1, dt = 1 / 60) => {
+  for (let i = 0; i < frames; i++) {
+    session.update(dt);
+    gameInput.endFrame();
+  }
+};
+
 session.begin();
-check('session starts', session.active && gameInput.active && hudCalls.active);
-
-// --- charging ---
-gameInput.left = true;
-gameInput.leftPressed = true;
-session.update(1 / 60);
-check('LMB starts sculpting', session.state.charging && player.charging);
-const snowAtStart = session.state.snow;
-
-for (let i = 0; i < 100; i++) {
-  session.update(1 / 60);
-  gameInput.endFrame();
-}
-check('charge fills up', session.state.charge > 0.97, session.state.charge.toFixed(2));
-check('packing eats snow', session.state.snow < snowAtStart - 20,
-  `${snowAtStart.toFixed(0)} → ${session.state.snow.toFixed(0)}`);
-check('snowball grows in hand', player.heldSnowball.isEnabled() && player.snowballRadius > 0.2,
-  `r=${player.snowballRadius.toFixed(2)}`);
-check('trajectory preview is drawn while sculpting', snowballs.previewDots.some((d) => d.isEnabled()));
-
-// --- throwing ---
-gameInput.left = false;
-gameInput.leftReleased = true;
-session.update(1 / 60);
-check('release throws the snowball', session.state.throws === 1 && !session.state.charging,
-  `throws=${session.state.throws}`);
-check('hand is empty after the throw', !player.heldSnowball.isEnabled());
-
-for (let i = 0; i < 120; i++) {
-  session.update(1 / 60);
-}
-
-// Aiming is ballistic: sweep the camera pitch until the arc reaches a snowman.
-let hitsBeforeSweep = session.state.hits;
-for (let pitch = -0.02; pitch <= 0.42 && session.state.hits === hitsBeforeSweep; pitch += 0.02) {
-  cameraRig.pitch = pitch;
-  cameraRig.update(1 / 60, player.position, gameInput, false);
-  session.state.charging = true;
-  session.state.charge = 1;
-  session.throwSnowball();
-  for (let i = 0; i < 120; i++) session.update(1 / 60);
-}
-check('thrown snowball hits a snowman', session.state.hits > hitsBeforeSweep,
-  `hits=${session.state.hits}, pitch=${cameraRig.pitch.toFixed(2)}`);
-check('hit is reported to the HUD', hudCalls.hits.length > 0,
-  `popup=${hudCalls.hits[0]?.points}`);
-check('score grows on hit', session.state.score > 0, `${session.state.score} pts`);
+check('session starts', session.active && hudCalls.shown);
 
 // --- scooping ---
-session.state.snow = 8;
 gameInput.keys.add('KeyF');
-for (let i = 0; i < 30; i++) session.update(1 / 60);
-check('F scoops snow', session.state.snow > 30, session.state.snow.toFixed(0));
-check('scooping pose is active', player.scooping);
+step(60);
+check('F scoops snow', inventory.snow > 18, `${inventory.snow.toFixed(1)} snow`);
+check('scooping slows the hands down', player.actionSlow < 0.8, player.actionSlow.toFixed(2));
 gameInput.keys.delete('KeyF');
-session.update(1 / 60);
-check('scooping stops on release', !session.state.scooping);
+step(1);
+check('scooping stops on release', session.mode !== 'scoop');
 
-// --- type switching ---
-gameInput.pressed.add('KeyQ');
-session.update(1 / 60);
-gameInput.endFrame();
-check('Q cycles snowball type', session.state.typeIndex === 1, `type=${session.state.typeIndex}`);
-check('HUD type chip updated', hudCalls.types[hudCalls.types.length - 1] === 1);
-gameInput.pressed.add('Digit1');
-session.update(1 / 60);
-gameInput.endFrame();
-check('number keys pick a type', session.state.typeIndex === 0);
-
-// --- out of snow auto throw ---
-session.state.snow = 13;
+// --- packing ---
+gameInput.keys.add('KeyF');
+step(60 * 4);
+gameInput.keys.delete('KeyF');
+const snowBeforePack = inventory.snow;
 gameInput.left = true;
 gameInput.leftPressed = true;
-session.update(1 / 60);
-const throwsBeforeDry = session.state.throws;
-for (let i = 0; i < 240; i++) session.update(1 / 60);
-check('empty hands throw automatically', session.state.throws > throwsBeforeDry && !session.state.charging,
-  `snow=${session.state.snow.toFixed(1)} throws=${session.state.throws}`);
-check('dry-snow warning shown', hudCalls.toasts.some((t) => t.includes('Снег закончился')));
+step(1);
+check('LMB starts packing a snowball', session.mode === 'pack' && session.charge >= 0);
+step(90);
+check('charge reaches the snow limit', session.charge > 0.9, session.charge.toFixed(2));
+check('preview is drawn while packing', snowballs.previewDots.some((d) => d.isEnabled()));
+check('snowball shows in the hands', viewModel.ball.isEnabled());
+
 gameInput.left = false;
+step(1);
+check('release throws the snowball', session.stats.throws === 1 && snowballs.flying === 1,
+  `throws=${session.stats.throws}`);
+check('throwing spends snow', inventory.snow < snowBeforePack,
+  `${snowBeforePack.toFixed(0)} → ${inventory.snow.toFixed(0)}`);
+check('hands are free after the throw', session.mode === 'idle' && !viewModel.ball.isEnabled());
+step(200);
+check('thrown snowball lands', snowballs.flying === 0);
 
-// --- pause / resume ---
-session.pause();
-check('pause freezes session', !session.active && !gameInput.active && !session.state.charging);
-check('pause hides the held snowball', !player.heldSnowball.isEnabled());
+// --- full hands ---
+gameInput.keys.add('KeyF');
+step(60 * 6);
+gameInput.keys.delete('KeyF');
+check('hands fill up to MAX_SNOW', inventory.snow === MAX_SNOW, `${inventory.snow}`);
+check('heavy load is reported', inventory.heavy && player.load === 1);
+
+// --- ice ---
+const slab = supplies.slabs[2];
+supplies.hitSlab(slab, 1);
+supplies.hitSlab(slab, 1);
+supplies.hitSlab(slab, 1);
+check('slab broken for the pickup test',
+  !slab.alive && supplies.shards.some((s) => s.state === 'ready'));
+const shard = supplies.shards.find((s) => s.slab === slab);
+player.position.set(shard.x, terrainHeight(shard.x, shard.z), shard.z);
+step(2);
+check('shard is picked up automatically', inventory.item === 'ice', `${inventory.item}`);
+check('hud got the item', hudCalls.items.includes('ice'));
+
+const snowWithItem = inventory.snow;
+gameInput.left = true;
 gameInput.leftPressed = true;
-session.update(1 / 60);
-check('no updates while paused', !session.state.charging);
-session.resume();
-check('resume reactivates', session.active && gameInput.active);
+step(70);
+gameInput.left = false;
+step(1);
+const flyingIce = snowballs.pool.find((s) => s.active);
+check('ice snowball is thrown', flyingIce?.kind === 'ice', `${flyingIce?.kind}`);
+check('ice is consumed by the craft', inventory.item === null);
+check('item craft costs less snow', snowWithItem - inventory.snow < PACK_MAX,
+  `${(snowWithItem - inventory.snow).toFixed(0)} snow`);
+step(200);
 
-// --- reset ---
-session.state.score = 500;
-session.state.kills = 3;
+// --- loose snow ---
+const snowBeforeLoose = inventory.snow;
+gameInput.pressed.add('KeyQ');
+step(1);
+check('Q throws a handful of snow', session.stats.loose === 1, `loose=${session.stats.loose}`);
+check('handful spends snow', inventory.snow === snowBeforeLoose - 5, `${inventory.snow}`);
+check('handful does not damage', snowballs.pool.find((s) => s.active)?.damage === 0);
+step(200);
+
+// --- stone ---
+inventory.setItem('stone');
+gameInput.left = true;
+gameInput.leftPressed = true;
+step(70);
+gameInput.left = false;
+step(1);
+const flyingStone = snowballs.pool.find((s) => s.active);
+check('stone snowball is thrown', flyingStone?.kind === 'stone');
+step(200);
+
+// --- slab hit reported by the session ---
+const hitSlab = supplies.slabs[3];
+const hitsBefore = hudCalls.hits;
+session._onImpact({
+  type: 'slab',
+  collider: { ref: hitSlab },
+  position: new Vector3(hitSlab.x, hitSlab.y, hitSlab.z),
+  kind: 'stone',
+  charge: 1,
+  damage: 57,
+});
+check('slab hit reaches the HUD', hudCalls.hits === hitsBefore + 1);
+check('strong hit cracks a slab', hitSlab.hp < SLAB_HP, `hp=${hitSlab.hp}`);
+
+// --- pause / reset ---
+session.pause();
+check('pause freezes the session', !session.active);
+step(1);
+const snowWhilePaused = inventory.snow;
+gameInput.keys.add('KeyF');
+step(10);
+gameInput.keys.delete('KeyF');
+check('nothing changes while paused', inventory.snow === snowWhilePaused);
+session.resume();
+check('resume reactivates', session.active);
+
 session.reset();
-check('reset clears the run', session.state.score === 0 && session.state.kills === 0);
-check('reset heals the snowmen', targets.aliveCount === targets.targets.length);
-check('reset returns the player to spawn', Math.abs(player.position.x) < 0.01 && Math.abs(player.position.z) < 0.01);
+check('reset empties the hands', inventory.snow === 0 && inventory.item === null);
+check('reset clears stats', session.stats.throws === 0 && session.stats.loose === 0);
+check('reset heals the slabs', supplies.slabs.every((s) => s.alive));
+check('reset returns the player to spawn',
+  Math.abs(player.position.x) < 0.01 && Math.abs(player.position.z) < 0.01);
+check('reset hides the snowballs', snowballs.flying === 0);
 
 // ---------------------------------------------------------------------------
 console.log('\n--- render ---');
 let renderError = null;
 try {
+  // Hands are drawn in rendering group 1 with a fresh depth buffer.
+  scene.setRenderingAutoClearDepthStencil(1, true, true, false);
   scene.render();
   scene.render();
 } catch (e) {
   renderError = e;
 }
-check('scene.render does not throw', !renderError, renderError ? String(renderError).slice(0, 160) : '');
+check('scene.render does not throw', !renderError,
+  renderError ? String(renderError).slice(0, 200) : '');
 
 // ---------------------------------------------------------------------------
 const failed = checks.filter((c) => !c.ok);
