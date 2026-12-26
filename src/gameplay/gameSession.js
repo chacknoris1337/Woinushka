@@ -42,7 +42,7 @@ const ITEM_NAMES = { ice: 'осколок льда', stone: 'камешек' };
  *
  * Бросок в два зажатия: первое лепит снежок (он остаётся в руке), второе —
  * замах, и чем дольше держишь, тем быстрее полетит. Плюс пинок ногой по льду,
- * горсть снега в лицо, подбор осколков с камешками и бой со снеговиком:
+ * горсть снега в лицо, подбор осколков с камешками и бой с бойцами обеих команд:
  * снежки бьют по здоровью, ледяной — больнее всех.
  */
 export class GameSession {
@@ -74,7 +74,7 @@ export class GameSession {
     this.hud = hud;
     this.world = world || { circles: [], boxes: [] };
     this.mounds = mounds;
-    /** Снеговики обеих команд: 9 своих и 10 вражеских. */
+    /** Бойцы обеих команд: 9 своих и 10 вражеских. */
     this.bots = [];
     if (Array.isArray(bots)) this.bots.push(...bots.filter(Boolean));
     else if (bot) this.bots.push(bot);
@@ -565,7 +565,7 @@ export class GameSession {
 
   // ------------------------------------------------------------------ бот и цели
 
-  /** Цели для летящих снежков: глыбы, все снеговики и сам игрок. */
+  /** Цели для летящих снежков: глыбы, все бойцы и сам игрок. */
   _targets() {
     const list = this.supplies.colliders();
     if (this.health.alive && !this.downed) list.push(...this._playerHitboxes());
@@ -573,7 +573,7 @@ export class GameSession {
     return list;
   }
 
-  /** Кого можно бить: игрок и все снеговики, с командой и скоростью. */
+  /** Кого можно бить: игрок и все бойцы, с командой и скоростью. */
   _actors() {
     const list = [];
     if (this.health.alive) {
@@ -652,7 +652,7 @@ export class GameSession {
     const info = target.summon(this.player.position, this.cameraRig.yaw, 2.6);
     if (!info.alive) {
       this.hud.toast(
-        `Снеговик рассыпан, вернётся через ${Math.max(0, info.respawnT).toFixed(1)} с`,
+        `Сбит, вернётся через ${Math.max(0, info.respawnT).toFixed(1)} с`,
         2200,
       );
       return;
@@ -690,9 +690,12 @@ export class GameSession {
   _updateBots(dt) {
     if (!this.bots.length) return;
     const actors = this._actors();
+    const flying = this.snowballs && typeof this.snowballs.flyingBalls === 'function'
+      ? this.snowballs.flyingBalls()
+      : null;
     const eye = this.player.position;
     for (const bot of this.bots) {
-      bot.update(dt, actors);
+      bot.update(dt, actors, flying);
       const distance = Math.hypot(bot.position.x - eye.x, bot.position.z - eye.z);
       bot.setViewDistance(distance);
     }
@@ -768,7 +771,7 @@ export class GameSession {
     this.cameraRig.pitch = -0.05;
     this.hud.setDowned(false);
     this.hud.setHealth(this.health);
-    this.hud.toast('Снова в строю — снег рассыпался, руки пусты', 2200);
+    this.hud.toast('Снова в строю — снег из рук выбили, руки пусты', 2200);
     this.sfx.respawn();
   }
 
@@ -778,7 +781,7 @@ export class GameSession {
     this.sfx.blind();
   }
 
-  /** Снежок попал в снеговика. */
+  /** Снежок попал в бойца. */
   _damageBot(bot, info) {
     if (!bot || !bot.alive) return;
     const applied = bot.takeHit(info.damage || 0);
@@ -798,8 +801,8 @@ export class GameSession {
       this.score[killerTeam] += 1;
       if (byPlayer) {
         this.stats.kills++;
-        this.hud.popup('снеговик рассыпался', 'kill');
-        this.hud.toast('Снеговик рассыпался — вернётся через несколько секунд', 2400);
+        this.hud.popup(`${bot.name} сбит`, 'kill');
+        this.hud.toast(`${bot.name} сбит — вернётся через несколько секунд`, 2400);
       }
       this.sfx.destroy();
     }

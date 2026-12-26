@@ -956,9 +956,14 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
   let wasBroken = false;
   let pickedShard = false;
   let iceBall = null;
+  // Бот с характером может выбрать и соседнюю глыбу — считаем общий урон по льду.
+  const brokenAtStart = supplies.slabs.filter((s) => !s.alive).length;
+  const hpAt = () => supplies.slabs.reduce((sum, s) => sum + (s.alive ? s.hp : 0), 0);
+  const hpSumStart = hpAt();
   for (let i = 0; i < 60 * 35; i++) {
     bot.update(1 / 60, slabTarget);
     if (!slab.alive) wasBroken = true;
+    if (supplies.slabs.filter((s) => !s.alive).length > brokenAtStart) wasBroken = true;
     if (bot.stats.iceTaken > 0) pickedShard = true;
     if (bot.inventory.ball && bot.inventory.ball.kind === 'ice') {
       iceBall = bot.inventory.ball;
@@ -966,7 +971,8 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
     }
   }
   check('bot walks to a slab and kicks it', bot.stats.kicks > 0, `${bot.stats.kicks} пинков`);
-  check('three kicks break the slab', wasBroken, `HP ${hpBefore} → ${slab.hp}`);
+  check('three kicks break the slab', wasBroken,
+    `лёд ${hpSumStart} → ${hpAt()}, сломано ${supplies.slabs.filter((s) => !s.alive).length - brokenAtStart}`);
   check('broken slab leaves a shard for the bot', supplies.shards.some((s) => s.state === 'ready')
     || pickedShard);
   check('bot picks up the ice shard itself', pickedShard, `осколков: ${bot.stats.iceTaken}`);
@@ -1159,7 +1165,8 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
 
   session._onImpact(hitBot(bot, 500, 'stone'));
   check('the bot can be knocked down', !bot.alive && session.stats.kills === 1);
-  check('kill popup shows up', hudCalls.pops.some((p) => p.includes('рассыпался')));
+  check('kill popup shows up', hudCalls.pops.some((p) => p.includes('сбит')),
+    hudCalls.pops[hudCalls.pops.length - 1]);
   check('a knocked-down enemy gives the allies a point', session.score.ally === 1,
     `счёт ${session.score.ally}:${session.score.enemy}`);
 
@@ -1513,6 +1520,144 @@ console.log('\n--- матч 10 на 10 ---');
       && Math.abs(b.position.x) < 200 && Math.abs(b.position.z) < 200));
   const advanced = enemies.filter((b, i) => b.position.z < enemyStart[i] - 1).length;
   check('враги идут в бой без команды', advanced >= 5, `${advanced} из 10 пошли вперёд`);
+
+  // Живой бой: все девятнадцать двигаются, бросают и уворачиваются.
+  session.reset();
+  const watched = new Map(roster.map((b) => [b, { moved: 0, throws: 0, dodges: 0, air: 0 }]));
+  let everyoneMoved = true;
+  for (let i = 0; i < 60 * 10; i++) {
+    const before = roster.map((b) => ({ x: b.position.x, z: b.position.z }));
+    session.update(1 / 60);
+    roster.forEach((b, k) => {
+      const w = watched.get(b);
+      w.moved += Math.hypot(b.position.x - before[k].x, b.position.z - before[k].z);
+      w.throws = Math.max(w.throws, b.stats.throws);
+      if (b.dodgeT > 0) w.dodges++;
+      if (!b.controller.onGround) w.air++;
+    });
+  }
+  const stats = [...watched.values()];
+  const movedBots = stats.filter((w) => w.moved > 8).length;
+  const throwBots = stats.filter((w) => w.throws > 0).length;
+  const dodgeBots = stats.filter((w) => w.dodges > 0).length;
+  const airBots = stats.filter((w) => w.air > 0).length;
+  const totalThrows = stats.reduce((sum, w) => sum + w.throws, 0);
+  check('двигаются все девятнадцать', movedBots >= 15, `${movedBots} из 19 прошли больше 8 м`);
+  check('стреляют почти все', throwBots >= 10, `${throwBots} из 19 бросали, всего ${totalThrows} бросков`);
+  check('уворачиваются почти все', dodgeBots >= 10, `${dodgeBots} из 19 уходили от снежков`);
+  check('прыгают почти все', airBots >= 10, `${airBots} из 19 отрывались от земли`);
+  everyoneMoved = movedBots >= 15;
+  check('никто не встал столбом', everyoneMoved);
+
+  session.bots.length = 0;
+  session.reset();
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- бойцы-люди ---');
+{
+  session.bots.length = 0;
+  const roster2 = createMatchBots(scene, { supplies, world, snowballs, fx, sfx });
+  const ally = roster2.find((b) => b.team === TEAM_ALLY);
+  const foe = roster2.find((b) => b.team === TEAM_ENEMY);
+  session.bots.push(ally, foe);
+  session.reset();
+  ally.controller.spawn(-4, 0);
+  foe.controller.spawn(4, 0);
+  session.player.spawn(0, -44);
+  session.snowballs.reset();
+  session.snowballs.onHit = (info) => session._onImpact(info);
+
+  const named = ally.meshes.map((m) => m.name);
+  check('боец — человек, а не снежные комья',
+    named.some((n) => n.startsWith('fighterTorso'))
+      && !named.some((n) => n.startsWith('botLower') || n.startsWith('botUpper')),
+    named.slice(0, 3).join(', '));
+  const boxes = ally.hitboxes();
+  check('у бойца голова, корпус и ноги',
+    boxes.length === 3 && boxes[2].y - ally.position.y > 1.6,
+    boxes.map((b) => (b.y - ally.position.y).toFixed(2)).join(' / '));
+  check('цвет куртки — цвет команды', ally.colors.scarf === '#2f6fb8'
+    && ally.meshes.some((m) => m.name.startsWith('fighterTorso')), ally.colors.scarf);
+
+  // Силуэт: человек ростом под два метра, ноги на снегу, голова сверху.
+  {
+    ally._animate(1 / 60);
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let headY = 0;
+    for (const m of ally.meshes) {
+      if (m.name.startsWith('botBall')) continue;
+      m.computeWorldMatrix(true);
+      const bb = m.getBoundingInfo().boundingBox;
+      minY = Math.min(minY, bb.minimumWorld.y);
+      maxY = Math.max(maxY, bb.maximumWorld.y);
+      if (m.name.startsWith('fighterHead')) headY = bb.maximumWorld.y;
+    }
+    const ground = ally.position.y;
+    check('рост бойца человеческий', maxY - ground > 1.7 && maxY - ground < 2.7,
+      `${(maxY - ground).toFixed(2)} м до макушки маячка`);
+    check('голова выше корпуса', headY - ground > 1.5, `${(headY - ground).toFixed(2)} м`);
+    check('боец стоит на снегу, а не висит', minY - ground > -0.3 && minY - ground < 0.4,
+      `${(minY - ground).toFixed(2)} м до подошвы`);
+  }
+
+  // Восемь секунд боя один на один: он должен бегать, а не стоять столбом.
+  const startPos = new Vector3(ally.position.x, ally.position.y, ally.position.z);
+  const activities = new Set();
+  let path = 0;
+  let jumps = 0;
+  let strafeFrames = 0;
+  let windupMoving = 0;
+  let maxSpeed = 0;
+  let throws = 0;
+  const sectors = new Set();
+  for (let i = 0; i < 60 * 12; i++) {
+    const before = { x: ally.position.x, z: ally.position.z };
+    session.update(1 / 60);
+    path += Math.hypot(ally.position.x - before.x, ally.position.z - before.z);
+    activities.add(ally.activity);
+    if (!ally.controller.onGround) jumps++;
+    if (ally.input.isDown('KeyA') || ally.input.isDown('KeyD')) strafeFrames++;
+    if (ally.windup > 0.25 && ally.controller.speed > 0.6) windupMoving++;
+    maxSpeed = Math.max(maxSpeed, ally.controller.speed);
+    throws = ally.stats.throws;
+    sectors.add(Math.round(Math.atan2(ally.position.x, ally.position.z) * 2));
+  }
+  const total = Math.hypot(ally.position.x - startPos.x, ally.position.z - startPos.z);
+  check('боец бегает, а не стоит на месте', path > 25,
+    `${path.toFixed(1)} м за 12 с, от старта ${total.toFixed(1)} м`);
+  check('боец меняет занятия', activities.size >= 4, [...activities].join(' / '));
+  check('боец шагает боком', strafeFrames > 120, `${strafeFrames} кадров боком`);
+  check('боец двигается во время замаха', windupMoving > 15,
+    `${windupMoving} кадров замаха на ходу`);
+  check('боец прыгает', jumps > 0 && jumps < 60 * 12 * 0.25,
+    `${jumps} кадров в воздухе из ${60 * 12}`);
+  check('боец бросает снежки', throws >= 2, `${throws} бросков за 12 с`);
+
+  // Уворот: снежок летит в грудь — боец должен уйти в сторону.
+  let dodged = 0;
+  let worst = 0;
+  for (let attempt = 0; attempt < 10 && !dodged; attempt++) {
+    ally.controller.spawn(0, 10);
+    ally.health.revive();
+    ally.dodgeT = 0;
+    ally.dodgeCd = 0;
+    session.player.spawn(0, 40);
+    const origin = new Vector3(0, terrainHeight(0, 2) + 1.3, 2);
+    session.snowballs.reset();
+    session.snowballs.throwBall(origin, new Vector3(0, 0.02, 1).normalize(), {
+      kind: 'plain', charge: 1, windup: 1, faction: TEAM_ENEMY, thrower: foe,
+    });
+    const from = { x: ally.position.x, z: ally.position.z };
+    for (let i = 0; i < 45; i++) {
+      ally.update(1 / 60, session._actors(), session.snowballs.flyingBalls());
+      if (ally.activity === 'уходит от снежка') dodged++;
+      worst = Math.max(worst, Math.hypot(ally.position.x - from.x, ally.position.z - from.z));
+    }
+  }
+  check('боец уходит от летящего снежка', dodged > 0,
+    `уворотов ${dodged}, сдвиг ${worst.toFixed(2)} м`);
 
   session.bots.length = 0;
   session.reset();

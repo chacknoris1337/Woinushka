@@ -89,7 +89,7 @@ check('menu explains packing snow', /F/.test(document.getElementById('menu').tex
 check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
 check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
 check('menu mentions the summon key', /<kbd>B<\/kbd>/.test(document.getElementById('menu').innerHTML));
-check('page carries a build stamp', /сборка\s*12/i.test(document.body.textContent));
+check('page carries a build stamp', /сборка\s*13/i.test(document.body.textContent));
 check('stale page warning exists', !!document.getElementById('staleBanner')
   && !!document.getElementById('reloadBtn'));
 check('bot intro banner exists', !!document.getElementById('botIntro'));
@@ -97,6 +97,11 @@ check('stale warning starts hidden',
   document.getElementById('staleBanner').classList.contains('hidden'));
 check('bot marker starts hidden', document.getElementById('botMarker').classList.contains('hidden'));
 check('error banner starts hidden', document.getElementById('errorBanner').classList.contains('hidden'));
+check('menu says the bots are people', /бойц/i.test(
+  document.getElementById('menu').textContent)
+  && !/снеговик/i.test(document.getElementById('menu').textContent));
+check('menu mentions dodging', /уворачива|уходят\s+в\s+сторону/i.test(
+  document.getElementById('menu').textContent));
 check('menu promises a flat field', /ровное поле|поле ровное/i.test(
   document.getElementById('menu').textContent));
 check('menu shows the roster line', !!document.getElementById('rosterNote'));
@@ -221,7 +226,7 @@ check('zero health shows the downed panel', hud.hpPanel.classList.contains('down
 hud.setTarget(null);
 check('target panel hides without a target', hud.targetEl.classList.contains('hidden'));
 hud.setTarget({
-  name: 'Снеговик-боец',
+  name: 'Боец-1',
   hp: 62,
   max: 100,
   fraction: 0.62,
@@ -235,13 +240,13 @@ hud.setTarget({
 check('target direction points straight ahead',
   hud.targetDir.textContent.includes('прямо'), hud.targetDir.textContent);
 check('target panel shows the snowman', !hud.targetEl.classList.contains('hidden')
-  && hud.targetName.textContent === 'Снеговик-боец'
+  && hud.targetName.textContent === 'Боец-1'
   && hud.targetHp.textContent === '62'
   && hud.targetDist.textContent === '13 м'
   && hud.targetNote.textContent === 'лепит снежок',
   `${hud.targetHp.textContent} HP · ${hud.targetDist.textContent}`);
 hud.setTarget({
-  name: 'Снеговик-боец',
+  name: 'Боец-1',
   hp: 0,
   max: 100,
   fraction: 0,
@@ -255,7 +260,7 @@ check('dead snowman shows the respawn timer',
   hud.targetNote.textContent);
 
 hud.setTarget({
-  name: 'Снеговик-боец',
+  name: 'Боец-1',
   hp: 88,
   max: 100,
   fraction: 0.88,
@@ -271,7 +276,7 @@ check('snowman behind you is flagged and pointed at',
   hud.targetDir.textContent);
 check('snowman on the right is pointed at', (() => {
   hud.setTarget({
-    name: 'Снеговик-боец', hp: 88, max: 100, fraction: 0.88, alive: true,
+    name: 'Боец-1', hp: 88, max: 100, fraction: 0.88, alive: true,
     respawnT: 0, distance: 21, activity: 'нагребает снег', bearing: 1.4, inView: false,
   });
   return hud.targetDir.textContent.includes('справа');

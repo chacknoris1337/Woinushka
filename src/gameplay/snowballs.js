@@ -104,6 +104,19 @@ export class SnowballSystem {
     this._previewPrev = new Vector3();
   }
 
+  /**
+   * Летящие снежки — ботам, чтобы уворачиваться.
+   * @returns {{position: Vector3, vel: Vector3, faction: string, kind: string}[]}
+   */
+  flyingBalls() {
+    const out = [];
+    for (const slot of this.pool) {
+      if (!slot.active) continue;
+      out.push({ position: slot.mesh.position, vel: slot.vel, faction: slot.faction, kind: slot.kind });
+    }
+    return out;
+  }
+
   _buildPreview() {
     const dotMat = new StandardMaterial('previewDotMat', this.scene);
     dotMat.diffuseColor = new Color3(1, 1, 1);

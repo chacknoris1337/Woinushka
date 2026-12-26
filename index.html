@@ -22,7 +22,7 @@
       <div id="frost"></div>
       <div id="staleBanner" class="stale-banner hidden">
         <b>У тебя открыта старая версия игры</b>
-        <span id="staleText">В новой сборке плоское поле и матч 10 на 10. Страница обновится сама через несколько секунд.</span>
+        <span id="staleText">В новой сборке бойцы вместо снеговиков. Страница обновится сама через несколько секунд.</span>
         <button id="reloadBtn" class="cta small">ОБНОВИТЬ СЕЙЧАС</button>
       </div>
       <div id="errorBanner" class="error-banner hidden"></div>
@@ -35,7 +35,7 @@
             <span class="brand-flake">❄</span>
             <span class="brand-text">
               <strong>СНЕЖНАЯ ВОЙНУШКА</strong>
-              <small>Матч 10 на 10 · сборка 12</small>
+              <small>Матч 10 на 10 · сборка 13</small>
             </span>
           </div>
           <div class="tally">
@@ -86,7 +86,7 @@
 
         <div id="target" class="target hidden">
           <div class="target-head">
-            <b id="targetName">Снеговик-боец</b>
+            <b id="targetName">Боец</b>
             <span id="targetHp">100</span>
             <span id="targetDist">0 м</span>
           </div>
@@ -133,7 +133,7 @@
             <div class="ctrl"><kbd>ЛКМ</kbd><span>лепить / замах и бросок</span></div>
             <div class="ctrl"><kbd>F</kbd><span>набрать снег</span></div>
             <div class="ctrl"><kbd>V</kbd><span>пинок по льду</span></div>
-            <div class="ctrl"><kbd>B</kbd><span>позвать снеговика</span></div>
+            <div class="ctrl"><kbd>B</kbd><span>подтянуть врага к себе</span></div>
             <div class="ctrl"><kbd>Q</kbd><span>снег в лицо</span></div>
             <div class="ctrl"><kbd>E</kbd><span>подобрать</span></div>
             <div class="ctrl"><kbd>M</kbd><span>звук</span></div>
@@ -160,12 +160,14 @@
             Можно и просто швырнуть горсть снега в лицо: ослепит, но не ударит.
           </p>
           <p class="menu-lead menu-bot">
-            Вокруг тебя кольцом — <b>девять своих снеговиков</b> (синие шарфы), впереди,
-            в поле, — <b>десять вражеских</b> (красные шарфы). Поле ровное: и своих, и врагов
-            видно с первого шага, прятаться можно только за сугробами и глыбами. Все они умеют ровно то же,
-            что и ты: грести снег, лепить, отводить руку на замах, пинать лёд и целиться с
-            упреждением. Снежки бьют по здоровью, сильнее всего — <b>ледяной</b>. Сбитый
-            снеговик рассыпается и через пару секунд возвращается на свою точку.
+            Вокруг тебя кольцом — <b>девять своих бойцов</b> в синих куртках, впереди,
+            в поле, — <b>десять вражеских</b> в красных. Это живые игроки: петляют, уходят
+            в сторону от летящего снежка, подпрыгивают, меняют позицию после броска, иногда
+            тормозят и дразнятся, а раненые отходят, чтобы набрать снега и вернуться.
+            Поле ровное: и своих, и врагов видно с первого шага. Умеют они ровно то же,
+            что и ты: грести снег, лепить, отводить руку на замах, пинать лёд и целиться
+            с упреждением. Снежки бьют по здоровью, сильнее всего — <b>ледяной</b>. Сбитый
+            боец падает и через пару секунд возвращается на свою точку.
             Табло сверху показывает, сколько бойцов на ногах и счёт.
           </p>
           <div class="menu-grid">
@@ -183,7 +185,7 @@
           </div>
           <div id="rosterNote" class="roster-note">собираю команды…</div>
           <button id="startBtn" class="cta">В БОЙ <span>→</span></button>
-          <div class="menu-foot">сборка 12 · 9 своих + ты против 10 врагов · ровное поле 340 × 340 м</div>
+          <div class="menu-foot">сборка 13 · 9 своих + ты против 10 врагов · ровное поле 340 × 340 м</div>
         </div>
       </div>
 
@@ -197,7 +199,7 @@
             <div><b id="pauseIce">0</b><span>глыб льда</span></div>
             <div><b id="pauseStone">0</b><span>камешков</span></div>
             <div><b id="pauseThrows">0</b><span>бросков</span></div>
-            <div><b id="pauseKills">0</b><span>снеговиков</span></div>
+            <div><b id="pauseKills">0</b><span>бойцов</span></div>
           </div>
           <button id="restartBtn" class="ghost">Сбросить и встать на старт</button>
         </div>

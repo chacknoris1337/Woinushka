@@ -1,4 +1,4 @@
-// Команды матча: 9 своих снеговиков и 10 вражеских против игрока.
+// Команды матча: 9 своих бойцов и 10 вражеских против игрока.
 // Один файл на все правила состава, чтобы их было видно сразу.
 
 import { randRange } from '../core/mathutil.js';
@@ -6,7 +6,7 @@ import { randRange } from '../core/mathutil.js';
 export const TEAM_ALLY = 'ally';
 export const TEAM_ENEMY = 'enemy';
 
-/** Сколько снеговиков в командах (игрок — десятый в своей). */
+/** Сколько бойцов в командах (игрок — десятый в своей). */
 export const ALLY_BOTS = 9;
 export const ENEMY_BOTS = 10;
 
@@ -19,22 +19,22 @@ export const TEAM_NAMES = {
   [TEAM_ENEMY]: 'враги',
 };
 
-/** Цвета команд: шарф и маячок. */
+/** Цвета команд: куртка/шапка и маячок. */
 export const TEAM_COLORS = {
   [TEAM_ALLY]: { scarf: '#2f6fb8', beacon: '#7fd4ff' },
   [TEAM_ENEMY]: { scarf: '#b8342f', beacon: '#ff9a4d' },
 };
 
 export const ALLY_NAMES = [
-  'Снеговик-1',
-  'Снеговик-2',
-  'Снеговик-3',
-  'Снеговик-4',
-  'Снеговик-5',
-  'Снеговик-6',
-  'Снеговик-7',
-  'Снеговик-8',
-  'Снеговик-9',
+  'Боец-1',
+  'Боец-2',
+  'Боец-3',
+  'Боец-4',
+  'Боец-5',
+  'Боец-6',
+  'Боец-7',
+  'Боец-8',
+  'Боец-9',
 ];
 
 export const ENEMY_NAMES = [
@@ -52,7 +52,7 @@ export const ENEMY_NAMES = [
 
 /**
  * Точки появления вразброс по кругу: и на старте, и при возрождении
- * снеговик встаёт на свою законную точку.
+ * боец встаёт на свою законную точку.
  */
 export function teamSpawnPoints(rng, area, count, offset = 0) {
   const points = [];

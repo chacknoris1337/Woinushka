@@ -45,7 +45,7 @@ const botIntroEl = document.getElementById('botIntro');
 const rosterNoteEl = document.getElementById('rosterNote');
 
 /** Номер сборки. Меняется вместе с public/version.json — по нему ловим кэш. */
-const BUILD = 12;
+const BUILD = 13;
 const botMarkerEl = document.getElementById('botMarker');
 const botMarkerDistEl = document.getElementById('botMarkerDist');
 
@@ -60,7 +60,7 @@ window.addEventListener('unhandledrejection', (event) => showError(String(event.
 reloadBtn?.addEventListener('click', () => window.location.reload());
 
 /**
- * Страница могла открыться до сборки — тогда в ней просто нет снеговика.
+ * Страница могла открыться до сборки — тогда в ней просто нет бойцов.
  * Сравниваем свой номер сборки с version.json и предлагаем обновиться.
  */
 async function checkVersion() {
@@ -73,7 +73,7 @@ async function checkVersion() {
     const text = document.getElementById('staleText');
     if (text) {
       text.textContent =
-        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой есть снеговик-боец. `
+        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой бойцы вместо снеговиков. `
         + 'Страница обновится сама через несколько секунд.';
     }
     staleBanner.classList.remove('hidden');
@@ -192,7 +192,7 @@ pipeline.imageProcessing.exposure = 1.02;
 const snowballs = new SnowballSystem(scene, fx, sfx, { world });
 const inventory = new SnowInventory();
 
-// Матч 10 на 10: девять своих снеговиков и десять вражеских.
+// Матч 10 на 10: девять своих бойцов и десять вражеских.
 // Если кто-то не соберётся — игра останется, а причина будет на экране.
 const bots = [];
 try {
@@ -205,8 +205,8 @@ try {
     shadow: shadowGenerator,
   }));
 } catch (error) {
-  console.error('Снеговики не создались', error);
-  showError(`снеговики не создались: ${error.message}`);
+  console.error('Бойцы не создались', error);
+  showError(`бойцы не создались: ${error.message}`);
 }
 
 // Что реально стоит на карте — видно ещё в меню, до старта.
@@ -219,7 +219,7 @@ function updateRosterNote() {
     rosterNoteEl.textContent = `на карте: ${allies} своих + ты против ${enemies} врагов`;
     rosterNoteEl.classList.remove('bad');
   } else {
-    rosterNoteEl.textContent = 'снеговики не создались — смотри красную плашку внизу';
+    rosterNoteEl.textContent = 'бойцы не создались — смотри красную плашку внизу';
     rosterNoteEl.classList.add('bad');
   }
 }
@@ -245,11 +245,11 @@ const session = new GameSession({
 // flow
 // ---------------------------------------------------------------------------
 
-/** Большая надпись в центре: где снеговик и что делать, если его не видно. */
+/** Большая надпись в центре: кто на карте и где искать врагов. */
 function showBotIntro() {
   if (!botIntroEl) return;
   if (!bots.length) {
-    botIntroEl.innerHTML = '<b>СНЕГОВИКИ НЕ СОЗДАЛИСЬ</b>'
+    botIntroEl.innerHTML = '<b>БОЙЦЫ НЕ СОЗДАЛИСЬ</b>'
       + '<span>смотри красную плашку внизу экрана</span>';
     botIntroEl.classList.add('bad');
   } else {
@@ -257,7 +257,7 @@ function showBotIntro() {
     botIntroEl.innerHTML = '<b>9 СВОИХ + ТЫ ПРОТИВ 10 ВРАГОВ</b>'
       + `<span>свои ${state.ally.alive}/${state.ally.total} · враги ${state.enemy.alive}/${state.enemy.total}`
       + ' · синие шарфы — наши, красные — чужие</span>'
-      + '<em>B — поставить ближайшего врага перед собой</em>';
+      + '<em>B — подтянуть ближайшего врага к себе</em>';
     botIntroEl.classList.remove('bad');
   }
   botIntroEl.classList.remove('hidden');
@@ -317,7 +317,7 @@ engine.onContextLostObservable.add(() =>
 
 const _markerPoint = new Vector3();
 
-/** Маркер над снеговиком: видно, где он, даже если он далеко или за сугробом. */
+/** Маркер над врагом: видно, где он, даже если он далеко или за сугробом. */
 function updateBotMarker() {
   if (!botMarkerEl) return;
   const target = session.nearestEnemy;
