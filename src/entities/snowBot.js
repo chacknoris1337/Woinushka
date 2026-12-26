@@ -374,10 +374,16 @@ export class SnowBot {
   dispose() {
     this.health.hp = 0;
     for (const mesh of this.meshes || []) {
+      const mat = mesh.material;
       try {
         mesh.dispose();
       } catch {
         /* уже убрали */
+      }
+      try {
+        mat?.dispose();
+      } catch {
+        /* материал мог быть общим */
       }
     }
     this.meshes = [];
