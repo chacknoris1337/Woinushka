@@ -130,6 +130,12 @@ export class Sfx {
     });
   }
 
+  kick() {
+    if (!this.ready) return;
+    this._noiseBurst({ duration: 0.18, type: 'lowpass', freq: 520, freqEnd: 120, q: 0.9, gain: 0.2 });
+    this._tone({ type: 'triangle', freq: 128, freqEnd: 44, duration: 0.22, gain: 0.13 });
+  }
+
   splat(size = 1) {
     if (!this.ready) return;
     this._noiseBurst({

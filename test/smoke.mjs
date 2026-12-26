@@ -349,7 +349,8 @@ cameraRig.updateLook(1 / 60, fakeInput);
 const viewModel = new ViewModel(scene, cameraRig.camera);
 viewModel.sync({ mode: 'idle', charge: 0, load: 0, kind: 'plain', item: null });
 viewModel.update(1 / 60);
-check('hands stay hidden when idle', !viewModel.pile.isEnabled() && !viewModel.ball.isEnabled());
+check('hands stay hidden when idle',
+  !viewModel.pile.isEnabled() && !viewModel.ballMesh.isEnabled());
 check('hands sit in front of the camera', viewModel.rightHand.position.z > 0.2
   && viewModel.rightHand.position.y < 0);
 
@@ -358,15 +359,31 @@ viewModel.update(1 / 60);
 check('snow pile shows up while loaded', viewModel.pile.isEnabled());
 check('ice shard shows up in the left hand', viewModel.iceShard.isEnabled());
 
-viewModel.sync({ mode: 'pack', charge: 1, load: 0.8, kind: 'ice', item: null });
-viewModel.update(1 / 60);
-check('snowball appears between the mittens', viewModel.ball.isEnabled());
-check('snowball grows with charge', viewModel.ball.scaling.x > 0.2,
-  viewModel.ball.scaling.x.toFixed(2));
+viewModel.sync({ mode: 'pack', charge: 1, load: 0.8, kind: 'ice', item: null, ball: null });
+for (let i = 0; i < 30; i++) viewModel.update(1 / 60);
+check('snowball appears between the mittens', viewModel.ballMesh.isEnabled());
+check('snowball grows with charge', viewModel.ballMesh.scaling.x > 0.2,
+  viewModel.ballMesh.scaling.x.toFixed(2));
+
 const origin = viewModel.getThrowOrigin(new Vector3(), cameraRig.direction);
 check('throw origin is in front of the eye',
   origin.z > cameraRig.camera.position.z + 0.2 && Math.abs(origin.x) < 0.15,
   `${origin.x.toFixed(2)}, ${origin.y.toFixed(2)}, ${origin.z.toFixed(2)}`);
+
+viewModel.sync({ mode: 'idle', charge: 0, windup: 0, load: 0.3, kind: 'plain', item: null, ball: { kind: 'stone', pack: 0.8 } });
+viewModel.update(1 / 60);
+check('crafted snowball stays in the hand', viewModel.ballMesh.isEnabled());
+check('snow pile hides behind the crafted ball', !viewModel.pile.isEnabled());
+
+viewModel.sync({ mode: 'windup', charge: 0, windup: 1, load: 0, kind: 'plain', item: null, ball: { kind: 'ice', pack: 0.5 } });
+for (let i = 0; i < 25; i++) viewModel.update(1 / 60);
+check('windup pulls the throwing hand back', viewModel.rightHand.position.z < 0.35,
+  viewModel.rightHand.position.z.toFixed(2));
+
+const windupOrigin = viewModel.getThrowOrigin(new Vector3(), cameraRig.direction);
+check('windup keeps the ball in front of the camera',
+  windupOrigin.z > cameraRig.camera.position.z + 0.05,
+  windupOrigin.z.toFixed(2));
 
 // ---------------------------------------------------------------------------
 console.log('\n--- snowballs ---');
@@ -446,13 +463,13 @@ check('splat decal placed', fx.splats.items.some((item) => item.mesh.isEnabled()
 // ---------------------------------------------------------------------------
 console.log('\n--- game session ---');
 
-const hudCalls = { toasts: [], prompts: [], pops: [], items: [], hits: 0, shown: false };
+const hudCalls = { toasts: [], prompts: [], pops: [], items: [], charges: [], hits: 0, shown: false };
 const hudStub = {
   show() { hudCalls.shown = true; },
   hide() { hudCalls.shown = false; },
   setTally() {},
   setSnow() {},
-  setCharge() {},
+  setCharge(value, active, label, mode) { hudCalls.charges.push({ value, active, label, mode }); },
   setItem(kind) { hudCalls.items.push(kind); },
   setPrompt(text) { hudCalls.prompts.push(text); },
   setPauseStats() {},
@@ -559,7 +576,7 @@ gameInput.keys.delete('KeyF');
 step(1);
 check('scooping stops on release', session.mode !== 'scoop');
 
-// --- packing ---
+// --- первое зажатие: лепим снежок ---
 gameInput.keys.add('KeyF');
 step(60 * 4);
 gameInput.keys.delete('KeyF');
@@ -567,30 +584,72 @@ const snowBeforePack = inventory.snow;
 gameInput.left = true;
 gameInput.leftPressed = true;
 step(1);
-check('LMB starts packing a snowball', session.mode === 'pack' && session.charge >= 0);
+check('first hold starts packing', session.mode === 'pack');
 step(90);
-check('charge reaches the snow limit', session.charge > 0.9, session.charge.toFixed(2));
-check('preview is drawn while packing', snowballs.previewDots.some((d) => d.isEnabled()));
-check('snowball shows in the hands', viewModel.ball.isEnabled());
+check('pack charge fills up', session.charge > 0.9, session.charge.toFixed(2));
+check('snowball grows between the mittens', viewModel.ballMesh.isEnabled());
 
 gameInput.left = false;
 step(1);
+check('release keeps the snowball in hand', inventory.hasBall && session.mode === 'idle');
+check('packing spends snow', inventory.snow < snowBeforePack,
+  `${snowBeforePack.toFixed(0)} → ${inventory.snow.toFixed(0)}`);
+check('packing does not throw anything', snowballs.flying === 0 && session.stats.throws === 0);
+check('ready snowball shows its trajectory', snowballs.previewDots.some((d) => d.isEnabled()));
+
+// --- второе зажатие: замах и бросок ---
+gameInput.left = true;
+gameInput.leftPressed = true;
+step(1);
+check('second hold starts the windup', session.mode === 'windup');
+step(60);
+check('windup fills up', session.windup > 0.95, session.windup.toFixed(2));
+check('crosshair switches to the windup ring',
+  hudCalls.charges.some((c) => c.mode === 'windup' && c.active));
+check('windup label shows the speed',
+  /м\/с/.test(hudCalls.charges[hudCalls.charges.length - 1]?.label || ''),
+  hudCalls.charges[hudCalls.charges.length - 1]?.label);
+
+gameInput.left = false;
+step(1);
+const fullThrow = snowballs.pool.find((slot) => slot.active);
 check('release throws the snowball', session.stats.throws === 1 && snowballs.flying === 1,
   `throws=${session.stats.throws}`);
-check('throwing spends snow', inventory.snow < snowBeforePack,
-  `${snowBeforePack.toFixed(0)} → ${inventory.snow.toFixed(0)}`);
-check('hands are free after the throw', session.mode === 'idle' && !viewModel.ball.isEnabled());
+check('full windup flies fast', fullThrow && fullThrow.vel.length() > 45,
+  `${fullThrow?.vel.length().toFixed(1)} m/s`);
+check('hands are empty after the throw',
+  !inventory.hasBall && !viewModel.ballMesh.isEnabled() && session.mode === 'idle');
 step(200);
 check('thrown snowball lands', snowballs.flying === 0);
 
-// --- full hands ---
+// --- короткий тычок летит медленнее ---
+gameInput.keys.add('KeyF');
+step(150);
+gameInput.keys.delete('KeyF');
+gameInput.left = true;
+gameInput.leftPressed = true;
+step(60);
+gameInput.left = false;
+step(1);
+check('second snowball is packed', inventory.hasBall);
+gameInput.left = true;
+gameInput.leftPressed = true;
+step(2);
+gameInput.left = false;
+step(1);
+const quickThrow = snowballs.pool.find((slot) => slot.active);
+check('short tap throws slowly', quickThrow && quickThrow.vel.length() < 27,
+  `${quickThrow?.vel.length().toFixed(1)} m/s`);
+step(200);
+
+// --- полные руки ---
 gameInput.keys.add('KeyF');
 step(60 * 6);
 gameInput.keys.delete('KeyF');
 check('hands fill up to MAX_SNOW', inventory.snow === MAX_SNOW, `${inventory.snow}`);
 check('heavy load is reported', inventory.heavy && player.load === 1);
 
-// --- ice ---
+// --- лёд: разбить и облепить ---
 const slab = supplies.slabs[2];
 supplies.hitSlab(slab, 1);
 supplies.hitSlab(slab, 1);
@@ -609,14 +668,21 @@ gameInput.leftPressed = true;
 step(70);
 gameInput.left = false;
 step(1);
-const flyingIce = snowballs.pool.find((s) => s.active);
-check('ice snowball is thrown', flyingIce?.kind === 'ice', `${flyingIce?.kind}`);
+check('ice ball is packed in hand', inventory.hasBall && inventory.ball.kind === 'ice',
+  `${inventory.ball?.kind}`);
 check('ice is consumed by the craft', inventory.item === null);
 check('item craft costs less snow', snowWithItem - inventory.snow < PACK_MAX,
   `${(snowWithItem - inventory.snow).toFixed(0)} snow`);
+
+gameInput.left = true;
+gameInput.leftPressed = true;
+step(40);
+gameInput.left = false;
+step(1);
+check('ice snowball is thrown', snowballs.pool.find((s) => s.active)?.kind === 'ice');
 step(200);
 
-// --- loose snow ---
+// --- горсть снега в лицо ---
 const snowBeforeLoose = inventory.snow;
 gameInput.pressed.add('KeyQ');
 step(1);
@@ -625,19 +691,67 @@ check('handful spends snow', inventory.snow === snowBeforeLoose - 5, `${inventor
 check('handful does not damage', snowballs.pool.find((s) => s.active)?.damage === 0);
 step(200);
 
-// --- stone ---
-inventory.setItem('stone');
+// --- камешек в снегу ---
+const pebble = supplies.pebbles.find((p) => p.state === 'ready');
+player.position.set(pebble.x, terrainHeight(pebble.x, pebble.z), pebble.z);
+step(2);
+check('pebble is picked up', inventory.item === 'stone', `${inventory.item}`);
 gameInput.left = true;
 gameInput.leftPressed = true;
 step(70);
 gameInput.left = false;
 step(1);
-const flyingStone = snowballs.pool.find((s) => s.active);
-check('stone snowball is thrown', flyingStone?.kind === 'stone');
+check('stone ball is packed', inventory.hasBall && inventory.ball.kind === 'stone');
+gameInput.left = true;
+gameInput.leftPressed = true;
+step(40);
+gameInput.left = false;
+step(1);
+check('stone snowball is thrown', snowballs.pool.find((s) => s.active)?.kind === 'stone');
 step(200);
 
-// --- slab hit reported by the session ---
-const hitSlab = supplies.slabs[3];
+// --- пинок по льду ---
+const kickSlab = supplies.slabs[6];
+player.position.set(
+  kickSlab.x,
+  terrainHeight(kickSlab.x, kickSlab.z),
+  kickSlab.z - (kickSlab.radius + 0.7),
+);
+cameraRig.yaw = 0;
+cameraRig.pitch = -0.2;
+step(2);
+check('kick prompt appears near the slab',
+  hudCalls.prompts.includes('V — пнуть глыбу льда'),
+  hudCalls.prompts[hudCalls.prompts.length - 1]);
+
+const hpBeforeKick = kickSlab.hp;
+gameInput.pressed.add('KeyV');
+step(1);
+check('kick damages the slab', kickSlab.hp === hpBeforeKick - 1, `hp=${kickSlab.hp}`);
+check('kick is animated and sounded', session.stats.kicks === 1 && cameraRig.kickDip > 0);
+
+const hpAfterFirstKick = kickSlab.hp;
+gameInput.pressed.add('KeyV');
+step(1);
+check('kick has a cooldown', kickSlab.hp === hpAfterFirstKick, `hp=${kickSlab.hp}`);
+
+step(30);
+gameInput.pressed.add('KeyV');
+step(1);
+check('second kick lands after the cooldown', kickSlab.hp === hpAfterFirstKick - 1,
+  `hp=${kickSlab.hp}`);
+
+step(30);
+const brokenBeforeKick = session.stats.iceBroken;
+gameInput.pressed.add('KeyV');
+step(1);
+check('third kick breaks the slab', !kickSlab.alive && session.stats.iceBroken > brokenBeforeKick,
+  `broken=${brokenBeforeKick} → ${session.stats.iceBroken}`);
+check('kicked slab leaves a shard',
+  supplies.shards.some((s) => s.slab === kickSlab && s.state === 'ready'));
+
+// --- попадание по глыбе от снежка ---
+const hitSlab = supplies.slabs[8];
 const hitsBefore = hudCalls.hits;
 session._onImpact({
   type: 'slab',
@@ -665,7 +779,8 @@ check('resume reactivates', session.active);
 check('resume turns the input back on', gameInput.active === true);
 
 session.reset();
-check('reset empties the hands', inventory.snow === 0 && inventory.item === null);
+check('reset empties the hands',
+  inventory.snow === 0 && inventory.item === null && !inventory.hasBall);
 check('reset clears stats', session.stats.throws === 0 && session.stats.loose === 0);
 check('reset heals the slabs', supplies.slabs.every((s) => s.alive));
 check('reset returns the player to spawn',

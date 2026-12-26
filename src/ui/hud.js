@@ -57,7 +57,7 @@ export class Hud {
     this.root?.classList.add('hidden');
   }
 
-  setSnow(snow, balls, scooping, nearMound) {
+  setSnow(snow, balls, scooping, nearMound, hasBall = false) {
     const rounded = Math.round(snow);
     if (this.snowFill && rounded !== this._lastSnow) {
       this.snowFill.style.width = `${Math.max(0, Math.min(100, snow))}%`;
@@ -84,7 +84,9 @@ export class Hud {
 
     if (this.snowHint) {
       let hint;
-      if (scooping) {
+      if (hasBall) {
+        hint = 'Снежок в руке — зажми ЛКМ, отпусти и он полетит';
+      } else if (scooping) {
         hint = nearMound ? 'Нагребаю из сугроба — быстрее!' : 'Нагребаю снег…';
       } else if (snow < 14) {
         hint = 'Снега нет — зажми F и нагреби';
@@ -98,8 +100,17 @@ export class Hud {
     }
   }
 
-  setCharge(charge, packing, label) {
-    if (this.crosshair) this.crosshair.classList.toggle('charging', packing);
+  /**
+   * @param {number} charge 0..1
+   * @param {boolean} packing идёт набор
+   * @param {string} label подпись под прицелом
+   * @param {'pack'|'windup'} mode цвет кольца: лепка или замах
+   */
+  setCharge(charge, packing, label, mode = 'pack') {
+    if (this.crosshair) {
+      this.crosshair.classList.toggle('charging', packing);
+      this.crosshair.classList.toggle('windup', packing && mode === 'windup');
+    }
     if (!packing) {
       if (this._lastCharge !== -1) {
         this.crosshair?.style.setProperty('--p', '0%');

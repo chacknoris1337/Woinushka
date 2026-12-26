@@ -8,6 +8,8 @@ export const MAX_SNOW = 100;
 export const SCOOP_RATE = 24;
 /** Секунд до полностью улепленного снежка. */
 export const PACK_TIME = 1.05;
+/** Секунд до полного замаха перед броском. */
+export const WINDUP_TIME = 0.9;
 /** Снега на самый маленький снежок. */
 export const PACK_MIN = 14;
 /** Снега на плотный, тяжёлый снежок. */
@@ -16,8 +18,9 @@ export const PACK_MAX = 38;
 export const ITEM_SNOW = 10;
 
 /**
- * Каждый снаряд: [min, max] интерполируется по заряду броска.
- * radius — в метрах, speed — в м/с, damage — урон, blind — секунды ослепления.
+ * Каждый снаряд: [min, max] интерполируется по фазе.
+ * radius и damage — по плотности слепленного кома (pack), speed — по замаху
+ * (windup): чем дольше держишь бросок, тем быстрее летит.
  */
 export const SNOW_KINDS = {
   plain: {
@@ -27,7 +30,7 @@ export const SNOW_KINDS = {
     color: '#f6fbff',
     glow: '#cfe9ff',
     radius: [0.1, 0.19],
-    speed: [20, 33],
+    speed: [20, 52],
     gravity: 22,
     damage: [0, 0],
     blind: 2.6,
@@ -41,7 +44,7 @@ export const SNOW_KINDS = {
     color: '#bfe6ff',
     glow: '#7fd4ff',
     radius: [0.115, 0.21],
-    speed: [24, 37],
+    speed: [24, 50],
     gravity: 19,
     damage: [14, 34],
     blind: 1.2,
@@ -55,7 +58,7 @@ export const SNOW_KINDS = {
     color: '#8b929a',
     glow: '#b9c4cf',
     radius: [0.09, 0.155],
-    speed: [31, 46],
+    speed: [30, 58],
     gravity: 14,
     damage: [24, 57],
     blind: 0.35,
@@ -120,9 +123,10 @@ export function kindRadius(kind, charge) {
   return def.radius[0] + (def.radius[1] - def.radius[0]) * clamp01(charge);
 }
 
-export function kindSpeed(kind, charge) {
+/** Скорость снаряда по замаху (0 — еле-еле, 1 — во всю руку). */
+export function kindSpeed(kind, windup) {
   const def = SNOW_KINDS[kind] || SNOW_KINDS.plain;
-  return def.speed[0] + (def.speed[1] - def.speed[0]) * clamp01(charge);
+  return def.speed[0] + (def.speed[1] - def.speed[0]) * clamp01(windup);
 }
 
 export function kindDamage(kind, charge) {

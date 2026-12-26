@@ -201,6 +201,15 @@ body {
   filter: drop-shadow(0 0 10px rgba(143, 212, 255, 0.55));
 }
 
+.crosshair.windup .ring-fill {
+  background: conic-gradient(from -90deg, #ffcf5c var(--p), rgba(255, 207, 92, 0.12) 0);
+  filter: drop-shadow(0 0 12px rgba(255, 200, 92, 0.65));
+}
+
+.crosshair.windup .charge-label {
+  color: #ffd98a;
+}
+
 .ring-hole {
   position: absolute;
   inset: 5px;

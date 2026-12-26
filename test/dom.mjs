@@ -61,6 +61,8 @@ check('scoreboard removed', !document.getElementById('statScore')
 check('menu mentions first-person play', /первого лица|первый/i.test(
   document.getElementById('menu').textContent));
 check('menu explains packing snow', /F/.test(document.getElementById('menu').textContent));
+check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
+check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
 
 const { Hud } = await import('../src/ui/hud.js');
 const { Input } = await import('../src/core/input.js');
@@ -100,6 +102,10 @@ check('plain scoop hint', hud.snowHint.textContent.includes('Нагребаю с
 hud.setSnow(0, 0, false, false);
 check('empty hands hint', hud.snowHint.textContent.includes('зажми F'), hud.snowHint.textContent);
 
+hud.setSnow(60, 3, false, false, true);
+check('ready snowball hint', hud.snowHint.textContent.includes('Снежок в руке'),
+  hud.snowHint.textContent);
+
 hud.setCharge(0.5, true, packLabel(0.5, 'ice'));
 check('charge ring appears', hud.crosshair.classList.contains('charging'));
 check('charge ring sets --p', hud.crosshair.style.getPropertyValue('--p') === '50%',
@@ -108,8 +114,12 @@ check('charge label describes the snowball',
   hud.chargeLabel.textContent.includes('плотный')
   && hud.chargeLabel.textContent.includes(SNOW_KINDS.ice.short),
   hud.chargeLabel.textContent);
-hud.setCharge(0, false, '');
+hud.setCharge(0.5, true, 'замах 50% · 36 м/с', 'windup');
+check('windup ring has its own look', hud.crosshair.classList.contains('windup')
+  && hud.crosshair.classList.contains('charging'));
+hud.setCharge(0, false, '', '');
 check('charge ring hides', !hud.crosshair.classList.contains('charging')
+  && !hud.crosshair.classList.contains('windup')
   && hud.crosshair.style.getPropertyValue('--p') === '0%');
 
 hud.setItem('ice');

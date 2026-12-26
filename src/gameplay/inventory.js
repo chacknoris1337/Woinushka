@@ -14,7 +14,27 @@ export class SnowInventory {
     this.snow = 0;
     /** 'ice' | 'stone' | null */
     this.item = null;
+    /** Слепленный снежок, ждёт броска: { kind, pack } | null */
+    this.ball = null;
   }
+
+  get hasBall() {
+    return this.ball !== null;
+  }
+
+  /** Положить слепленный снежок в руку. */
+  makeBall(kind, pack) {
+    this.ball = { kind, pack };
+    return this.ball;
+  }
+
+  /** Забрать снежок из руки (он уходит в полёт). */
+  takeBall() {
+    const ball = this.ball;
+    this.ball = null;
+    return ball;
+  }
+
 
   /** 0..1 — насколько руки отягощены снегом. */
   get load() {
@@ -81,5 +101,6 @@ export class SnowInventory {
   reset() {
     this.snow = 0;
     this.item = null;
+    this.ball = null;
   }
 }
