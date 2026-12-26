@@ -1,18 +1,27 @@
 import { Vector3 } from '@babylonjs/core';
-import { PACK_TIME, SCOOP_RATE, packLabel } from './snowballKinds.js';
+import { PACK_TIME, SCOOP_RATE, WINDUP_TIME, kindSpeed, packLabel } from './snowballKinds.js';
 import { raycastTerrain } from '../world/terrain.js';
 
 /** Сколько снега уходит на горсть, которую кидают в лицо. */
 const LOOSE_SNOW = 5;
 /** Радиус, в котором сугробы дают снег быстрее. */
 const MOUND_RANGE = 3.4;
+/** Дальность пинка по глыбе льда. */
+const KICK_RANGE = 2.4;
+const KICK_COOLDOWN = 0.45;
+const KICK_DAMAGE = 1;
+/** Насколько глыба должна быть перед игроком. */
+const KICK_ARC = 0.35;
 const SPAWN = { x: 0, z: 0 };
 
 const ITEM_NAMES = { ice: 'осколок льда', stone: 'камешек' };
 
 /**
- * Один матч: набрать снега, слепить снежок, облепить льдом или камешком,
- * бросить (или швырнуть горсть в лицо), разбить глыбы, собрать добро.
+ * Один матч.
+ *
+ * Бросок в два зажатия: первое лепит снежок (он остаётся в руке), второе —
+ * замах, и чем дольше держишь, тем быстрее полетит. Плюс пинок ногой по льду,
+ * горсть снега в лицо и подбор осколков с камешками.
  */
 export class GameSession {
   constructor({
@@ -43,13 +52,27 @@ export class GameSession {
     this.mounds = mounds;
 
     this.active = false;
+    /** 'idle' | 'scoop' | 'pack' | 'windup' */
     this.mode = 'idle';
+    /** Плотность кома при лепке, 0..1. */
     this.charge = 0;
+    /** Замах перед броском, 0..1. */
+    this.windup = 0;
     this.scooping = false;
     this.scoopAccum = 0;
     this.nearMound = false;
+    this.nearSlab = null;
+    this.kickCooldown = 0;
 
-    this.stats = { throws: 0, iceBroken: 0, iceTaken: 0, stoneTaken: 0, loose: 0 };
+    this.stats = {
+      throws: 0,
+      packs: 0,
+      kicks: 0,
+      iceBroken: 0,
+      iceTaken: 0,
+      stoneTaken: 0,
+      loose: 0,
+    };
 
     this._origin = new Vector3();
     this._aim = new Vector3();
@@ -75,6 +98,7 @@ export class GameSession {
     this.input.active = true;
     this.hud.show();
     this.hud.setTally(this.stats);
+    this.hud.setPrompt(null);
   }
 
   pause() {
@@ -82,10 +106,11 @@ export class GameSession {
     this.input.active = false;
     this.mode = 'idle';
     this.charge = 0;
+    this.windup = 0;
     this.scooping = false;
     this.input.reset();
     this.hud.setPrompt(null);
-    this.hud.setCharge(0, false, '');
+    this.hud.setCharge(0, false, '', '');
     this.hud.setPauseStats(this.stats);
   }
 
@@ -103,8 +128,11 @@ export class GameSession {
     this.supplies.reset();
     this.mode = 'idle';
     this.charge = 0;
+    this.windup = 0;
     this.scooping = false;
     this.scoopAccum = 0;
+    this.kickCooldown = 0;
+    this.nearSlab = null;
     for (const key of Object.keys(this.stats)) this.stats[key] = 0;
     this.hud.setTally(this.stats);
     this.hud.setItem(null);
@@ -120,21 +148,25 @@ export class GameSession {
     cameraRig.updateLook(dt, input);
 
     player.load = inventory.load;
-    player.actionSlow = this.mode === 'scoop' ? 0.7 : this.mode === 'pack' ? 0.86 : 1;
+    player.actionSlow =
+      this.mode === 'scoop' ? 0.7 : this.mode === 'pack' ? 0.86 : this.mode === 'windup' ? 0.9 : 1;
     player.update(dt, input, cameraRig.yaw, this.world);
     cameraRig.updateTransform(dt, player);
 
     this._updateScoop(dt);
-    this._updatePack(dt);
+    this._updateThrow(dt);
     this._updateLooseThrow();
+    this._updateKick(dt);
     this._updatePickup(dt);
 
     this.viewModel.sync({
       mode: this.mode,
       charge: this.charge,
+      windup: this.windup,
       load: inventory.load,
       kind: inventory.kind(),
       item: inventory.item,
+      ball: inventory.ball,
     });
     this.viewModel.update(dt);
 
@@ -143,13 +175,15 @@ export class GameSession {
     const colliders = this.supplies.colliders();
     this.snowballs.update(dt, this.world, colliders);
 
-    const previewing = this.mode === 'pack' && this.charge > 0.08;
+    // Траектория видна всегда, когда в руке лежит слепленный снежок:
+    // во время замаха она вытягивается вместе со скоростью.
+    const ball = inventory.ball;
     this.snowballs.updatePreview(
       this._origin,
       this._aim,
-      currentKind(inventory),
-      this.charge,
-      previewing,
+      ball ? ball.kind : currentKind(inventory),
+      this.mode === 'windup' ? this.windup : 0,
+      Boolean(ball),
     );
 
     this._updateHud(dt);
@@ -158,7 +192,8 @@ export class GameSession {
   // ------------------------------------------------------------------ snow
 
   _updateScoop(dt) {
-    const wants = this.input.isDown('KeyF') && this.mode !== 'pack';
+    const busy = this.mode === 'pack' || this.mode === 'windup';
+    const wants = this.input.isDown('KeyF') && !busy;
     this.nearMound = this._isNearMound();
 
     if (!wants) {
@@ -202,67 +237,110 @@ export class GameSession {
     return false;
   }
 
-  // ------------------------------------------------------------------ packing
+  // ------------------------------------------------------------------ pack & throw
 
-  _updatePack(dt) {
+  /**
+   * Два зажатия ЛКМ: первое лепит снежок, второе — замах и бросок.
+   */
+  _updateThrow(dt) {
     const { input, inventory } = this;
 
-    if (this.mode !== 'pack' && input.leftPressed) {
-      if (inventory.canPack()) {
-        this.mode = 'pack';
+    if (this.mode === 'pack') {
+      this.charge = Math.min(inventory.maxCharge(), this.charge + dt / PACK_TIME);
+      if (!input.left) {
+        const pack = this.charge;
+        this.mode = 'idle';
         this.charge = 0;
-        this.scooping = false;
-        this.sfx.pack();
-      } else {
-        this.hud.toast(
-          inventory.item
-            ? 'Мало снега — облепить нечем, зажми F'
-            : 'Снега мало — зажми F и нагреби',
-          1800,
-        );
+        if (pack > 0.05) this._finishPack(pack);
       }
+      return;
     }
 
-    if (this.mode !== 'pack') return;
+    if (this.mode === 'windup') {
+      this.windup = Math.min(1, this.windup + dt / WINDUP_TIME);
+      if (!input.left) {
+        const windup = this.windup;
+        this.mode = 'idle';
+        this.windup = 0;
+        this._releaseThrow(windup);
+      }
+      return;
+    }
 
-    const cap = inventory.maxCharge();
-    this.charge = Math.min(cap, this.charge + dt / PACK_TIME);
+    if (!input.leftPressed) return;
 
-    if (!input.left) {
-      const charge = this.charge;
-      this.mode = 'idle';
+    if (inventory.hasBall) {
+      this.mode = 'windup';
+      this.windup = 0;
+      this.scooping = false;
+      this.sfx.pack();
+      return;
+    }
+
+    if (inventory.canPack()) {
+      this.mode = 'pack';
       this.charge = 0;
-      if (charge > 0.05) this._throwPacked(charge);
+      this.scooping = false;
+      this.sfx.pack();
+      return;
     }
+
+    this.hud.toast(
+      inventory.item ? 'Мало снега — облепить нечем, зажми F' : 'Снега мало — зажми F и нагреби',
+      1800,
+    );
   }
 
-  _throwPacked(charge) {
-    const { inventory, snowballs, viewModel, sfx } = this;
+  /** Снежок слеплен и лёг в руку. Снег и предмет тратятся здесь. */
+  _finishPack(pack) {
+    const { inventory } = this;
     if (!inventory.canPack()) return;
 
     const kind = currentKind(inventory);
-    this._computeAim();
-    this._throwFrom.copyFrom(this._origin);
-
-    inventory.spend(inventory.cost(charge));
+    inventory.spend(inventory.cost(pack));
     if (kind !== 'plain') {
       inventory.takeItem();
       this.hud.setItem(null);
     }
+    inventory.makeBall(kind, pack);
+    this.stats.packs++;
+    this.sfx.pack();
 
-    snowballs.throwBall(this._throwFrom, this._aim, { kind, charge });
+    this._handPos.copyFrom(this._origin);
+    this.fx.burst(this._handPos, Math.round(2 + pack * 4), false);
+
+    if (this.stats.packs === 1) {
+      this.hud.toast('Снежок в руке — зажми ЛКМ ещё раз и отпусти', 3000);
+    }
+  }
+
+  /** Второе зажатие отпущено: летит с силой, набранной за замах. */
+  _releaseThrow(windup) {
+    const { inventory, snowballs, viewModel, sfx } = this;
+    const ball = inventory.takeBall();
+    if (!ball) return;
+
+    this._computeAim();
+    this._throwFrom.copyFrom(this._origin);
+
+    snowballs.throwBall(this._throwFrom, this._aim, {
+      kind: ball.kind,
+      charge: ball.pack,
+      windup,
+    });
     viewModel.playThrow();
-    sfx.whoosh(charge);
+    sfx.whoosh(0.35 + windup * 0.65);
     this.stats.throws++;
+
     this._handPos.copyFrom(this._throwFrom);
-    this.fx.burst(this._handPos, Math.round(4 + charge * 6), charge > 0.6);
+    this.fx.burst(this._handPos, Math.round(4 + windup * 8), windup > 0.6);
   }
 
   _updateLooseThrow() {
     const { input, inventory } = this;
     const rightClick = input.rightPressed && !input.fallback;
     if (!input.wasPressed('KeyQ') && !rightClick) return;
-    if (this.mode === 'pack') return;
+    if (this.mode === 'pack' || this.mode === 'windup') return;
 
     if (inventory.snow < LOOSE_SNOW + 1) {
       this.hud.toast('Горсть снега — нужен снег в руках', 1600);
@@ -275,6 +353,7 @@ export class GameSession {
     this.snowballs.throwBall(this._throwFrom, this._aim, {
       kind: 'loose',
       charge: 0.3,
+      windup: 0.3,
       spread: 0.055,
     });
     this.viewModel.playLoose();
@@ -284,6 +363,67 @@ export class GameSession {
     this.hud.setTally(this.stats);
     this._handPos.copyFrom(this._throwFrom);
     this.fx.burst(this._handPos, 5, false);
+  }
+
+  // ------------------------------------------------------------------ kick
+
+  _updateKick(dt) {
+    if (this.kickCooldown > 0) this.kickCooldown = Math.max(0, this.kickCooldown - dt);
+    this.nearSlab = this._nearestSlab();
+    if (this.input.wasPressed('KeyV')) this._kick();
+  }
+
+  /** Глыба прямо перед игроком, в пределах пинка. */
+  _nearestSlab() {
+    const p = this.player.position;
+    const yaw = this.cameraRig.yaw;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    let best = null;
+    let bestDist = Infinity;
+
+    for (const slab of this.supplies.slabs) {
+      if (!slab.alive) continue;
+      const dx = slab.x - p.x;
+      const dz = slab.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > KICK_RANGE + slab.radius * 0.75) continue;
+      if (dist > 0.001 && (dx * fx + dz * fz) / dist < KICK_ARC) continue;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = slab;
+      }
+    }
+    return best;
+  }
+
+  _kick() {
+    if (this.kickCooldown > 0) return;
+    this.kickCooldown = KICK_COOLDOWN;
+    this.stats.kicks++;
+
+    this.viewModel.playKick();
+    this.cameraRig.kickDip = 0.15;
+    this.sfx.kick();
+
+    this._handPos.copyFrom(this.player.position);
+    this._handPos.y += 0.25;
+    this.fx.burst(this._handPos, 6, false);
+
+    const slab = this.nearSlab;
+    if (!slab) return;
+
+    const result = this.supplies.hitSlab(slab, KICK_DAMAGE);
+    if (!result) return;
+
+    this.hud.hit();
+    this.sfx.hit(true);
+    this.fx.debrisBurst(new Vector3(slab.x, slab.y, slab.z), 8, 3.5);
+    if (result.broken) {
+      this.stats.iceBroken++;
+      this.hud.setTally(this.stats);
+      this.hud.popup('лёд расколот пинком');
+    }
   }
 
   // ------------------------------------------------------------------ items
@@ -296,7 +436,7 @@ export class GameSession {
 
     const near = supplies.nearby;
     if (!near) {
-      hud.setPrompt(null);
+      hud.setPrompt(this.nearSlab ? 'V — пнуть глыбу льда' : null);
       return;
     }
 
@@ -379,9 +519,23 @@ export class GameSession {
   _updateHud(dt) {
     const { hud, inventory } = this;
 
-    hud.setSnow(inventory.snow, inventory.balls, this.scooping, this.nearMound);
-    const label = this.mode === 'pack' ? packLabel(this.charge, currentKind(inventory)) : '';
-    hud.setCharge(this.charge, this.mode === 'pack', label);
+    hud.setSnow(inventory.snow, inventory.balls, this.scooping, this.nearMound, inventory.hasBall);
+
+    if (this.mode === 'pack') {
+      hud.setCharge(this.charge, true, packLabel(this.charge, currentKind(inventory)), 'pack');
+    } else if (this.mode === 'windup') {
+      const kind = inventory.ball ? inventory.ball.kind : currentKind(inventory);
+      const speed = Math.round(kindSpeed(kind, this.windup));
+      hud.setCharge(
+        this.windup,
+        true,
+        `замах ${Math.round(this.windup * 100)}% · ${speed} м/с`,
+        'windup',
+      );
+    } else {
+      hud.setCharge(0, false, '', '');
+    }
+
     hud.update(dt);
   }
 }
@@ -390,4 +544,4 @@ function currentKind(inventory) {
   return inventory.item || 'plain';
 }
 
-export { LOOSE_SNOW };
+export { LOOSE_SNOW, KICK_RANGE, KICK_COOLDOWN };

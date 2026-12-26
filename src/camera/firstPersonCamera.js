@@ -23,6 +23,8 @@ export class FirstPersonCameraRig {
     this.direction = new Vector3(0, 0, 1);
     this.eye = new Vector3(0, 2, 0);
     this.fov = BASE_FOV;
+    /** Просадка камеры от пинка, в метрах. */
+    this.kickDip = 0;
 
     this._target = new Vector3();
     this._right = new Vector3();
@@ -56,7 +58,8 @@ export class FirstPersonCameraRig {
 
   /** Позиция камеры в глазах, с покачиванием шага и просадкой при приземлении. */
   updateTransform(dt, player, options = {}) {
-    const eyeY = player.position.y + player.eyeHeight + player.bobY + player.landDip;
+    const eyeY = player.position.y + player.eyeHeight + player.bobY + player.landDip - this.kickDip;
+    this.kickDip = damp(this.kickDip, 0, 16, dt);
     this.eye.set(
       player.position.x + this._right.x * player.bobX,
       eyeY,

@@ -87,6 +87,7 @@ export class SnowballSystem {
         kind: 'plain',
         radius: 0.12,
         charge: 0,
+        windup: 0,
         damage: 0,
         blind: 0,
         vel: new Vector3(),
@@ -135,11 +136,13 @@ export class SnowballSystem {
   /**
    * @param {Vector3} origin точка броска (рукавица)
    * @param {Vector3} direction нормализованное направление
-   * @param {{kind?: string, charge?: number, spread?: number}} opts
+   * @param {{kind?: string, charge?: number, windup?: number, spread?: number}} opts
+   *   charge — плотность кома (размер и урон), windup — замах (скорость).
    */
   throwBall(origin, direction, opts = {}) {
     const kind = SNOW_KINDS[opts.kind] ? opts.kind : 'plain';
     const charge = Math.min(1, Math.max(0, opts.charge ?? 0));
+    const windup = Math.min(1, Math.max(0, opts.windup ?? charge));
     const spread = opts.spread ?? 0;
 
     const slot = this._freeSlot();
@@ -152,12 +155,13 @@ export class SnowballSystem {
     }
 
     const radius = kindRadius(kind, charge);
-    const speed = kindSpeed(kind, charge);
+    const speed = kindSpeed(kind, windup);
     const def = SNOW_KINDS[kind];
 
     slot.active = true;
     slot.kind = kind;
     slot.charge = charge;
+    slot.windup = windup;
     slot.radius = radius;
     slot.damage = kindDamage(kind, charge);
     slot.blind = def.blind;
@@ -298,6 +302,7 @@ export class SnowballSystem {
       collider: impact.collider || null,
       kind,
       charge: slot.charge,
+      windup: slot.windup,
       damage: slot.damage,
       blind: slot.blind,
     });
@@ -315,7 +320,7 @@ export class SnowballSystem {
     }
   }
 
-  updatePreview(origin, direction, kind = 'plain', charge = 0, visible = true) {
+  updatePreview(origin, direction, kind = 'plain', windup = 0, visible = true) {
     if (!visible) {
       if (this.previewVisible) {
         for (const dot of this.previewDots) dot.setEnabled(false);
@@ -326,7 +331,7 @@ export class SnowballSystem {
     this.previewVisible = true;
 
     const def = SNOW_KINDS[kind] || SNOW_KINDS.plain;
-    const speed = kindSpeed(kind, charge);
+    const speed = kindSpeed(kind, windup);
     const gravity = def.gravity;
 
     const pos = this._tmp.copyFrom(origin);

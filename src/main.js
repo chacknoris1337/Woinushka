@@ -169,7 +169,7 @@ function beginGame() {
   pauseEl.classList.add('hidden');
   session.begin();
   input.requestLock();
-  hud.toast('Зажми F — нагреби снега, затем ЛКМ лепи и брось', 3200);
+  hud.toast('F — нагреби снега · ЛКМ лепит снежок · ещё одно зажатие — замах и бросок', 3800);
 }
 
 function pauseGame() {

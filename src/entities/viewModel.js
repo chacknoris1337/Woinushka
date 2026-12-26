@@ -33,13 +33,17 @@ export class ViewModel {
 
     this.mode = 'idle';
     this.charge = 0;
+    this.windup = 0;
     this.load = 0;
     this.kind = 'plain';
     this.item = null;
+    /** Слепленный снежок в руке: { kind, pack } | null */
+    this.ball = null;
 
     this.time = 0;
     this.throwT = 0;
     this.looseT = 0;
+    this.kickT = 0;
 
     this._materials = {
       sleeve: handMaterial(scene, 'vmSleeve', '#a8382f', 0.2, 0.2),
@@ -156,7 +160,7 @@ export class ViewModel {
     ball.position.set(0, -0.16, 0.5);
     this._register(ball);
     ball.setEnabled(false);
-    this.ball = ball;
+    this.ballMesh = ball;
   }
 
   _buildItems() {
@@ -193,9 +197,11 @@ export class ViewModel {
   sync(state) {
     this.mode = state.mode || 'idle';
     this.charge = clamp(state.charge || 0, 0, 1);
+    this.windup = clamp(state.windup || 0, 0, 1);
     this.load = clamp(state.load || 0, 0, 1);
     this.kind = state.kind || 'plain';
     this.item = state.item || null;
+    this.ball = state.ball || null;
   }
 
   playThrow() {
@@ -206,9 +212,13 @@ export class ViewModel {
     this.looseT = 1;
   }
 
+  playKick() {
+    this.kickT = 1;
+  }
+
   getThrowOrigin(out, forward) {
-    this.ball.computeWorldMatrix(true);
-    out.copyFrom(this.ball.getAbsolutePosition());
+    this.ballMesh.computeWorldMatrix(true);
+    out.copyFrom(this.ballMesh.getAbsolutePosition());
     // Nudge it forward so the snowball clears the mittens.
     if (forward) out.addInPlace(forward.scale(0.1));
     return out;
@@ -220,10 +230,13 @@ export class ViewModel {
     this.camera.computeWorldMatrix(true);
     this.throwT = Math.max(0, this.throwT - dt / 0.34);
     this.looseT = Math.max(0, this.looseT - dt / 0.3);
+    this.kickT = Math.max(0, this.kickT - dt / 0.3);
 
     const load = this.load;
     const packing = this.mode === 'pack';
     const scooping = this.mode === 'scoop';
+    const hasBall = this.ball !== null;
+    const windup = this.mode === 'windup' ? this.windup : 0;
     const breathe = Math.sin(this.time * 1.8) * 0.006;
 
     // Narrow viewports would push the hands off screen — pull them together.
@@ -253,6 +266,24 @@ export class ViewModel {
       rx = 0.19 * spread;
       ry = -0.4 - s * 0.045;
       rz = 0.44 - Math.cos(this.time * 10) * 0.03;
+    }
+
+    // Замах: правая рука уходит за плечо, левая вытягивается вперёд.
+    if (windup > 0) {
+      const w = windup * 0.85;
+      rx = lerp(rx, 0.3 * spread, w);
+      ry = lerp(ry, -0.1, w);
+      rz = lerp(rz, 0.24, w);
+      lx = lerp(lx, -0.13 * spread, w);
+      ly = lerp(ly, -0.16, w);
+      lz = lerp(lz, 0.56, w);
+    }
+
+    if (this.kickT > 0) {
+      const k = Math.sin(Math.min(1, (1 - this.kickT) * 1.2) * Math.PI);
+      ry -= k * 0.16;
+      rz += k * 0.07;
+      ly -= k * 0.07;
     }
 
     if (this.throwT > 0) {
@@ -286,8 +317,8 @@ export class ViewModel {
     this.leftHand.rotation.y = damp(this.leftHand.rotation.y, packing ? 0.4 : 0.12, 12, dt);
     this.rightHand.rotation.y = damp(this.rightHand.rotation.y, packing ? -0.4 : -0.12, 12, dt);
 
-    // Carried snow pile.
-    const pileVisible = load > 0.02 && !packing;
+    // Carried snow pile: vanishes while a packed snowball sits in the hands.
+    const pileVisible = load > 0.02 && !packing && !hasBall && windup === 0;
     this.pile.setEnabled(pileVisible);
     if (pileVisible) {
       const size = 0.55 + 0.85 * Math.sqrt(load);
@@ -296,15 +327,23 @@ export class ViewModel {
       this.pile.rotation.y += dt * 0.25;
     }
 
-    // Snowball between the mittens.
-    this.ball.setEnabled(packing);
-    if (packing) {
-      const radius = 0.055 + 0.085 * this.charge;
-      this.ball.scaling.setAll(radius * 2);
-      this.ball.material = this.ballMaterials[this.kind] || this.ballMaterials.plain;
-      this.ball.position.set((lx + rx) * 0.5, (ly + ry) * 0.5 + 0.02, (lz + rz) * 0.5 + 0.06);
-      this.ball.rotation.y += dt * 1.4;
-      this.ball.rotation.x += dt * 0.6;
+    // Snowball between the mittens — either still being packed or already done.
+    const showBall = packing || hasBall;
+    this.ballMesh.setEnabled(showBall);
+    if (showBall) {
+      const density = packing ? this.charge : this.ball.pack;
+      const ballKind = packing ? this.kind : this.ball.kind;
+      const radius = 0.055 + 0.085 * density;
+      this.ballMesh.scaling.setAll(radius * 2);
+      this.ballMesh.material = this.ballMaterials[ballKind] || this.ballMaterials.plain;
+      const bias = windup * 0.7;
+      this.ballMesh.position.set(
+        lerp((lx + rx) * 0.5, rx, bias),
+        lerp((ly + ry) * 0.5, ry, bias) + 0.02,
+        lerp((lz + rz) * 0.5, rz, bias) + 0.06,
+      );
+      this.ballMesh.rotation.y += dt * (1.4 + windup * 3);
+      this.ballMesh.rotation.x += dt * (0.6 - windup * 0.4);
     }
 
     // Left-hand item.
