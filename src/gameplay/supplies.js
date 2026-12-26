@@ -321,11 +321,33 @@ export class SupplyField {
   pick(kind) {
     const target = this.nearby;
     if (!target || target.kind !== kind || target.state !== 'ready') return null;
-    target.state = kind === 'stone' ? 'gone' : 'hidden';
-    target.timer = kind === 'stone' ? PEBBLE_RESPAWN : 0;
-    if (target.mesh) target.mesh.setEnabled(false);
-    this.nearby = null;
-    return kind;
+    return this.retrieve(target);
+  }
+
+  /** Ближайший готовый к подбору предмет рядом с точкой — для бота и подсказок. */
+  findNearby(pos, range = PICK_RANGE) {
+    if (!pos) return null;
+    let best = null;
+    let bestDist = Infinity;
+    for (const item of [...this.shards, ...this.pebbles]) {
+      if (item.state !== 'ready') continue;
+      const d = Math.hypot(item.x - pos.x, item.z - pos.z);
+      if (d <= range && d < bestDist) {
+        bestDist = d;
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  /** Забрать конкретный предмет (лёд уходит с глыбы, камешек — в таймер). */
+  retrieve(item) {
+    if (!item || item.state !== 'ready') return null;
+    item.state = item.kind === 'stone' ? 'gone' : 'hidden';
+    item.timer = item.kind === 'stone' ? PEBBLE_RESPAWN : 0;
+    if (item.mesh) item.mesh.setEnabled(false);
+    if (this.nearby === item) this.nearby = null;
+    return item.kind;
   }
 
   /**
@@ -386,18 +408,8 @@ export class SupplyField {
     }
 
     // Nearest pickable item.
-    let best = null;
-    let bestDist = Infinity;
-    if (playerPos) {
-      for (const item of [...this.shards, ...this.pebbles]) {
-        if (item.state !== 'ready') continue;
-        const d = Math.hypot(item.x - playerPos.x, item.z - playerPos.z);
-        if (d < PICK_RANGE && d < bestDist) {
-          bestDist = d;
-          best = item;
-        }
-      }
-    }
+    const best = playerPos ? this.findNearby(playerPos) : null;
+    const bestDist = best ? Math.hypot(best.x - playerPos.x, best.z - playerPos.z) : Infinity;
     this.nearby = best;
 
     if (best && handsFree && autoPick && bestDist <= AUTO_RANGE) {

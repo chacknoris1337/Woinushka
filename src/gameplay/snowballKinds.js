@@ -32,7 +32,7 @@ export const SNOW_KINDS = {
     radius: [0.1, 0.19],
     speed: [20, 52],
     gravity: 22,
-    damage: [0, 0],
+    damage: [5, 16],
     blind: 2.6,
     burst: 16,
     trail: 0.17,
@@ -46,7 +46,7 @@ export const SNOW_KINDS = {
     radius: [0.115, 0.21],
     speed: [24, 50],
     gravity: 19,
-    damage: [14, 34],
+    damage: [24, 58],
     blind: 1.2,
     burst: 20,
     trail: 0.19,
@@ -60,7 +60,7 @@ export const SNOW_KINDS = {
     radius: [0.09, 0.155],
     speed: [30, 58],
     gravity: 14,
-    damage: [24, 57],
+    damage: [16, 38],
     blind: 0.35,
     burst: 24,
     trail: 0.13,
@@ -134,10 +134,12 @@ export function kindDamage(kind, charge) {
   return Math.round(def.damage[0] + (def.damage[1] - def.damage[0]) * clamp01(charge));
 }
 
-/** Подпись для прицела: «плотный ледяной снежок 74%». */
+/** Подпись для прицела: «плотный ледяной · 74% · 24 урона». */
 export function packLabel(charge, itemKind = 'plain') {
   const c = clamp01(charge);
   const size = c < 0.34 ? 'маленький' : c < 0.7 ? 'плотный' : 'снежный ком';
   const kind = SNOW_KINDS[itemKind] || SNOW_KINDS.plain;
-  return `${size} ${kind.short} · ${Math.round(c * 100)}%`;
+  const damage = kindDamage(itemKind, c);
+  const damageText = damage > 0 ? ` · ${damage} урона` : ' · не бьёт';
+  return `${size} ${kind.short} · ${Math.round(c * 100)}%${damageText}`;
 }

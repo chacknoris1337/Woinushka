@@ -23,6 +23,7 @@ import { SnowInventory } from './gameplay/inventory.js';
 import { SupplyField } from './gameplay/supplies.js';
 import { SnowballSystem } from './gameplay/snowballs.js';
 import { GameSession } from './gameplay/gameSession.js';
+import { SnowBot } from './entities/snowBot.js';
 import { Hud } from './ui/hud.js';
 
 // ---------------------------------------------------------------------------
@@ -144,6 +145,17 @@ pipeline.imageProcessing.exposure = 1.02;
 const snowballs = new SnowballSystem(scene, fx, sfx, { world });
 const inventory = new SnowInventory();
 
+// Тестовый бот: снеговик, который умеет всё то же, что и игрок.
+const bot = new SnowBot(scene, {
+  supplies,
+  world,
+  snowballs,
+  fx,
+  sfx,
+  shadow: shadowGenerator,
+  spawn: { x: 4, z: 24 },
+});
+
 const session = new GameSession({
   input,
   player,
@@ -157,6 +169,7 @@ const session = new GameSession({
   hud,
   world,
   mounds: scenery.mounds,
+  bot,
 });
 
 // ---------------------------------------------------------------------------
@@ -169,7 +182,7 @@ function beginGame() {
   pauseEl.classList.add('hidden');
   session.begin();
   input.requestLock();
-  hud.toast('F — нагреби снега · ЛКМ лепит снежок · ещё одно зажатие — замах и бросок', 3800);
+  hud.toast('F — нагреби снега · ЛКМ лепит снежок · на поле снеговик-боец', 3800);
 }
 
 function pauseGame() {

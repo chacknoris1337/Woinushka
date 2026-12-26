@@ -107,7 +107,7 @@ globalThis.Image = globalThis.window.Image;
 globalThis.self = globalThis.window;
 globalThis.requestAnimationFrame = globalThis.window.requestAnimationFrame;
 
-const { NullEngine, Scene, Vector3, DirectionalLight, HemisphericLight } = await import(
+const { NullEngine, Scene, Vector3, DirectionalLight, HemisphericLight, ShadowGenerator } = await import(
   '@babylonjs/core'
 );
 
@@ -134,6 +134,9 @@ const {
   packCost,
 } = await import('../src/gameplay/snowballKinds.js');
 const { GameSession } = await import('../src/gameplay/gameSession.js');
+const { SnowBot } = await import('../src/entities/snowBot.js');
+const { Health } = await import('../src/gameplay/health.js');
+const { BOT_MAX_HP, BOT_RESPAWN, PLAYER_MAX_HP } = await import('../src/gameplay/combat.js');
 
 const checks = [];
 function check(name, condition, detail = '') {
@@ -239,10 +242,14 @@ check('slab respawns', supplies.slabs[0].alive && supplies.slabs[0].hp === SLAB_
 
 // ---------------------------------------------------------------------------
 console.log('\n--- crafting rules ---');
-check('plain snowball deals no damage', kindDamage('plain', 1) === 0);
-check('stone hurts more than ice', kindDamage('stone', 1) > kindDamage('ice', 1),
-  `${kindDamage('stone', 1)} > ${kindDamage('ice', 1)}`);
-check('ice snowball hurts', kindDamage('ice', 0.5) > 0);
+check('every snowball hurts now', kindDamage('plain', 1) > 0 && kindDamage('ice', 1) > 0
+  && kindDamage('stone', 1) > 0,
+  `снежок ${kindDamage('plain', 1)} · лёд ${kindDamage('ice', 1)} · камень ${kindDamage('stone', 1)}`);
+check('ice snowball hits hardest', kindDamage('ice', 1) > kindDamage('stone', 1)
+  && kindDamage('ice', 1) > kindDamage('plain', 1),
+  `${kindDamage('ice', 1)} > ${kindDamage('stone', 1)} > ${kindDamage('plain', 1)}`);
+check('full pack hurts more than a loose one', kindDamage('ice', 1) > kindDamage('ice', 0.1));
+check('a handful of snow only blinds', kindDamage('loose', 1) === 0);
 check('stone flies faster than a plain ball', kindSpeed('stone', 1) > kindSpeed('plain', 1),
   `${kindSpeed('stone', 1)} vs ${kindSpeed('plain', 1)}`);
 check('full charge packs a bigger ball', kindRadius('plain', 1) > kindRadius('plain', 0));
@@ -451,7 +458,7 @@ for (const kind of ['plain', 'ice', 'stone', 'loose']) {
   simulate(1.2, supplies.colliders());
   check('snowball reports a slab hit', lastHit?.type === 'slab' && lastHit.collider.ref === slab,
     `type=${lastHit?.type}`);
-  check('stone snowball hits hard', lastHit?.damage >= 40, `${lastHit?.damage} damage`);
+  check('stone snowball hits fairly hard', lastHit?.damage >= 30, `${lastHit?.damage} damage`);
 }
 
 // Footprints / splats.
@@ -463,7 +470,20 @@ check('splat decal placed', fx.splats.items.some((item) => item.mesh.isEnabled()
 // ---------------------------------------------------------------------------
 console.log('\n--- game session ---');
 
-const hudCalls = { toasts: [], prompts: [], pops: [], items: [], charges: [], hits: 0, shown: false };
+const hudCalls = {
+  toasts: [],
+  prompts: [],
+  pops: [],
+  items: [],
+  charges: [],
+  health: [],
+  targets: [],
+  hurts: [],
+  blinds: [],
+  downed: [],
+  hits: 0,
+  shown: false,
+};
 const hudStub = {
   show() { hudCalls.shown = true; },
   hide() { hudCalls.shown = false; },
@@ -474,6 +494,11 @@ const hudStub = {
   setPrompt(text) { hudCalls.prompts.push(text); },
   setPauseStats() {},
   hit() { hudCalls.hits += 1; },
+  setHealth(health) { hudCalls.health.push(Math.round(health.hp)); },
+  setTarget(status) { hudCalls.targets.push(status); },
+  hurt(amount) { hudCalls.hurts.push(amount); },
+  blind(seconds) { hudCalls.blinds.push(seconds); },
+  setDowned(downed) { hudCalls.downed.push(Boolean(downed)); },
   popup(text) { hudCalls.pops.push(text); },
   toast(text) { hudCalls.toasts.push(text); },
   update() {},
@@ -786,6 +811,304 @@ check('reset heals the slabs', supplies.slabs.every((s) => s.alive));
 check('reset returns the player to spawn',
   Math.abs(player.position.x) < 0.01 && Math.abs(player.position.z) < 0.01);
 check('reset hides the snowballs', snowballs.flying === 0);
+
+// ---------------------------------------------------------------------------
+console.log('\n--- бот-снеговик ---');
+
+// Здоровье само по себе.
+{
+  const hp = new Health(100, { regenDelay: 2, regenRate: 20 });
+  check('health starts full', hp.hp === 100 && hp.alive && hp.fraction === 1);
+  check('damage is subtracted', hp.damage(30) === 30 && hp.hp === 70);
+  check('damage cannot overshoot', hp.damage(500) === 70 && hp.hp === 0 && !hp.alive);
+  check('dead takes no more damage', hp.damage(10) === 0);
+  hp.revive();
+  check('revive fills the bar', hp.hp === 100 && hp.alive);
+  hp.damage(40);
+  for (let i = 0; i < 60 * 4; i++) hp.update(1 / 60);
+  check('health regenerates after a pause', hp.hp > 60 && hp.hp <= 100, hp.hp.toFixed(1));
+}
+
+supplies.reset();
+snowballs.reset();
+
+const botTarget = {
+  position: new Vector3(4, terrainHeight(4, 6), 6),
+  velocity: new Vector3(),
+  alive: true,
+};
+const bot = new SnowBot(scene, {
+  supplies,
+  world,
+  snowballs,
+  fx,
+  sfx,
+  spawn: { x: 4, z: 14 },
+});
+
+check('bot is built from meshes', bot.meshes.length > 10, `${bot.meshes.length} meshes`);
+check('bot starts alive with full health', bot.alive && bot.health.hp === BOT_MAX_HP);
+{
+  const ground = terrainHeight(bot.position.x, bot.position.z);
+  check('bot stands on the snow', Math.abs(bot.position.y - ground) < 0.8,
+    `${(bot.position.y - ground).toFixed(2)} m`);
+}
+check('bot starts with empty hands', bot.inventory.snow === 0 && !bot.inventory.hasBall);
+
+// Бот сам грест снег, лепит снежок, отводит руку и бросает.
+let botSawScoop = false;
+let botSawBall = false;
+let botMaxSnow = 0;
+let botSawWindup = false;
+let botThrewAt = 0;
+for (let i = 0; i < 60 * 45; i++) {
+  bot.update(1 / 60, botTarget);
+  botMaxSnow = Math.max(botMaxSnow, bot.inventory.snow);
+  if (bot.scoopPose) botSawScoop = true;
+  if (bot.inventory.hasBall) botSawBall = true;
+  if (bot.windup > 0.3) botSawWindup = true;
+  if (bot.stats.throws > botThrewAt) botThrewAt = bot.stats.throws;
+  if (bot.stats.throws >= 2 && bot.stats.kicks > 0 && bot.inventory.iceTaken >= 1) break;
+}
+check('bot scoops snow by itself', botSawScoop && botMaxSnow > 40,
+  `${botMaxSnow.toFixed(0)} снега`);
+check('bot packs a snowball by itself', botSawBall && bot.stats.packs > 0,
+  `${bot.stats.packs} снежков`);
+check('bot winds up before throwing', botSawWindup);
+check('bot throws snowballs', bot.stats.throws > 0, `${bot.stats.throws} бросков`);
+check('bot kicks ice slabs', bot.stats.kicks > 0, `${bot.stats.kicks} пинков`);
+check('bot picks up an ice shard', bot.stats.iceTaken > 0,
+  `осколков: ${bot.stats.iceTaken}`);
+check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.position.z - 14) > 0.5,
+  `сдвинулся на ${Math.hypot(bot.position.x - 4, bot.position.z - 14).toFixed(1)} м`);
+
+// Пинок бота реально ломает глыбу.
+{
+  supplies.reset();
+  const slab = supplies.slabs.find((s) => s.alive);
+  const hpBefore = slab.hp;
+  bot.controller.spawn(slab.x - 1.5, slab.z);
+  bot.itemCooldown = 0;
+  bot.goal = { type: 'kick', slab };
+  bot.goalTime = 0;
+  bot.kickCd = 0;
+  let wasBroken = false;
+  for (let i = 0; i < 60 * 6; i++) {
+    bot.update(1 / 60, botTarget);
+    if (!slab.alive) {
+      wasBroken = true;
+      break;
+    }
+  }
+  check('bot kick damages the slab', slab.hp < hpBefore || wasBroken,
+    `HP ${hpBefore} → ${slab.hp}`);
+  check('three kicks break the slab', wasBroken, `осталось ${slab.hp} HP`);
+  check('broken slab leaves a shard for the bot', supplies.shards.some((s) => s.state === 'ready'));
+}
+
+// Снежки бьют бота, он рассыпается и возрождается.
+{
+  const hpBefore = bot.health.hp;
+  const applied = bot.takeHit(30);
+  check('a snowball hurts the bot', applied === 30 && bot.health.hp === hpBefore - 30,
+    `${hpBefore} → ${bot.health.hp}`);
+  check('the bot staggers when hit', bot.health.hurtT > 0);
+  bot.takeHit(500);
+  check('the bot dies from enough damage', !bot.alive && bot.respawnT > 0,
+    `${bot.respawnT.toFixed(1)} с до возрождения`);
+  const deadStatus = bot.status(botTarget.position);
+  check('dead bot reports zero health', deadStatus.hp === 0 && !deadStatus.alive);
+  check('dead bot leaves no hitboxes', bot.hitboxes().length === 0);
+  let respawnFrames = 0;
+  while (!bot.alive && respawnFrames < 60 * (BOT_RESPAWN + 2)) {
+    bot.update(1 / 60, botTarget);
+    respawnFrames++;
+  }
+  check('the bot respawns with full health', bot.alive && bot.health.hp === BOT_MAX_HP,
+    `${bot.health.hp} HP через ${(respawnFrames / 60).toFixed(1)} с`);
+  check('respawned bot has empty hands',
+    bot.inventory.snow === 0 && !bot.inventory.hasBall && !bot.inventory.item,
+    `снега ${bot.inventory.snow.toFixed(0)}`);
+  check('respawn returns the bot to its spawn point',
+    Math.hypot(bot.position.x - 4, bot.position.z - 14) < 1.5);
+}
+
+// Тени: бот должен попадать в карту теней так же, как глыбы и деревья.
+{
+  const shadowGenerator = new ShadowGenerator(512, sun);
+  const shadowBot = new SnowBot(scene, {
+    supplies,
+    world,
+    snowballs,
+    fx,
+    sfx,
+    shadow: shadowGenerator,
+    spawn: { x: -8, z: 20 },
+  });
+  const casters = shadowGenerator.getShadowMap().renderList.length;
+  check('bot casts a shadow', casters >= shadowBot.meshes.length - 1,
+    `${casters} из ${shadowBot.meshes.length}`);
+  shadowBot.reset();
+  check('bot reset restores health and position',
+    shadowBot.health.hp === BOT_MAX_HP && Math.hypot(shadowBot.position.x + 8, shadowBot.position.z - 20) < 1.5);
+}
+
+// Снежок и боец: попадание по чужой цели, свои — мимо.
+{
+  snowballs.reset();
+  lastHit = null;
+  // Сессия перехватила onHit — на время проверки вернём себе.
+  snowballs.onHit = (info) => {
+    lastHit = info;
+  };
+  const chest = terrainHeight(0, 0) + 1.05;
+  const fakeActor = {
+    kind: 'actor',
+    actor: 'bot',
+    faction: 'bot',
+    x: 0,
+    y: chest,
+    z: 7,
+    radius: 0.5,
+    ref: { alive: true },
+  };
+  snowballs.throwBall(new Vector3(0, chest + 0.2, 0), new Vector3(0, 0.06, 1).normalize(), {
+    kind: 'ice',
+    charge: 1,
+    windup: 1,
+  });
+  simulate(1.4, [fakeActor]);
+  check('a snowball hits a fighter', lastHit?.type === 'actor' && lastHit.actor === 'bot',
+    `type=${lastHit?.type} actor=${lastHit?.actor}`);
+  check('ice hit is the hardest', (lastHit?.damage ?? 0) >= kindDamage('ice', 1),
+    `${lastHit?.damage} урона`);
+
+  lastHit = null;
+  snowballs.throwBall(new Vector3(0, chest + 0.2, 0), new Vector3(0, 0.06, 1).normalize(), {
+    kind: 'plain',
+    charge: 1,
+    windup: 1,
+    faction: 'bot',
+  });
+  simulate(1.4, [fakeActor]);
+  check('a bot ball does not hit the bot itself', lastHit === null || lastHit.type !== 'actor',
+    `type=${lastHit?.type}`);
+}
+
+// Сессия: урон боту, урон игроку, сбитый игрок и возрождение.
+{
+  snowballs.onHit = (info) => session._onImpact(info);
+  session.bot = bot;
+  session.reset();
+  bot.controller.spawn(4, 10);
+  snowballs.reset();
+  hudCalls.pops.length = 0;
+  hudCalls.hurts.length = 0;
+  hudCalls.downed.length = 0;
+
+  session._onImpact({
+    type: 'actor',
+    actor: 'bot',
+    kind: 'ice',
+    damage: 40,
+    position: new Vector3(4, 2, 10),
+  });
+  check('a hit on the bot takes its health', bot.health.hp === BOT_MAX_HP - 40,
+    `${bot.health.hp} HP`);
+  check('the session counts hits and damage', session.stats.hits === 1 && session.stats.damage === 40);
+  check('damage popup shows up', hudCalls.pops.some((p) => p.includes('−40')));
+
+  session._onImpact({
+    type: 'actor',
+    actor: 'bot',
+    kind: 'stone',
+    damage: 500,
+    position: new Vector3(4, 2, 10),
+  });
+  check('the bot can be knocked down', !bot.alive && session.stats.kills === 1);
+  check('kill popup shows up', hudCalls.pops.some((p) => p.includes('рассыпался')));
+
+  const hpPlayer = session.health.hp;
+  session._onImpact({
+    type: 'actor',
+    actor: 'player',
+    kind: 'plain',
+    damage: 35,
+    position: new Vector3(0, 2, 0),
+  });
+  check('bot snowballs hurt the player', session.health.hp === hpPlayer - 35,
+    `${hpPlayer} → ${session.health.hp}`);
+  check('a hit flashes the screen red', hudCalls.hurts.length === 1, `${hudCalls.hurts[0]} урона`);
+
+  const hpBeforeLoose = session.health.hp;
+  session._onImpact({
+    type: 'actor',
+    actor: 'player',
+    kind: 'loose',
+    damage: 0,
+    position: new Vector3(0, 2, 0),
+  });
+  check('a handful of snow blinds but does not hurt', session.health.hp === hpBeforeLoose
+    && hudCalls.blinds.length > 0);
+
+  session._onImpact({
+    type: 'actor',
+    actor: 'player',
+    kind: 'ice',
+    damage: 1000,
+    position: new Vector3(0, 2, 0),
+  });
+  check('the player goes down from a lethal hit', session.downed && session.health.hp === 0);
+  check('downed state reaches the HUD', hudCalls.downed.includes(true));
+  check('downed player drops the snow', session.inventory.snow === 0 && !session.inventory.hasBall);
+
+  for (let i = 0; i < 60 * 4; i++) session.update(1 / 60);
+  check('the player revives', !session.downed && session.health.hp === PLAYER_MAX_HP,
+    `${session.health.hp} HP`);
+  check('revived player stands at spawn',
+    Math.abs(session.player.position.x) < 0.01 && Math.abs(session.player.position.z) < 0.01);
+}
+
+// Полная цепочка: бросок игрока через сессию бьёт снеговика.
+{
+  session.reset();
+  session.bot = bot;
+  session.snowballs.onHit = (info) => session._onImpact(info);
+  bot.health.revive();
+  bot.controller.spawn(0, 6);
+  session.player.spawn(0, 0);
+  session.cameraRig.yaw = 0;
+  session.cameraRig.pitch = -0.02;
+  session.inventory.addSnow(90);
+  session.inventory.makeBall('ice', 1);
+  session._computeAim();
+  const hpBeforeBot = bot.health.hp;
+  session._releaseThrow(1);
+  for (let i = 0; i < 40 && bot.health.hp === hpBeforeBot; i++) {
+    session.snowballs.update(1 / 60, world, session._targets());
+  }
+  check('a player throw reaches the snowman', bot.health.hp < hpBeforeBot,
+    `${hpBeforeBot} → ${bot.health.hp} HP`);
+  check('the session counts the hit', session.stats.hits > 0 && session.stats.damage > 0,
+    `${session.stats.hits} попаданий, ${session.stats.damage} урона`);
+
+  // И обратно: снежок бота долетает до игрока.
+  session.health.revive();
+  const p = session.player.position;
+  const from = new Vector3(p.x, p.y + 1.35, p.z - 5);
+  session.snowballs.throwBall(from, new Vector3(0, 0.02, 1).normalize(), {
+    kind: 'ice',
+    charge: 1,
+    windup: 1,
+    faction: 'bot',
+  });
+  for (let i = 0; i < 60 && session.health.hp === PLAYER_MAX_HP; i++) {
+    session.snowballs.update(1 / 60, world, session._targets());
+  }
+  check('a bot throw reaches the player', session.health.hp < PLAYER_MAX_HP,
+    `${session.health.hp} HP`);
+  session.bot = null;
+}
 
 // ---------------------------------------------------------------------------
 console.log('\n--- render ---');

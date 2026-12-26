@@ -1,18 +1,37 @@
 import { Vector3 } from '@babylonjs/core';
 import { PACK_TIME, SCOOP_RATE, WINDUP_TIME, kindSpeed, packLabel } from './snowballKinds.js';
 import { raycastTerrain } from '../world/terrain.js';
+import { Health } from './health.js';
+import {
+  BLIND_TIME,
+  KICK_ARC,
+  KICK_COOLDOWN,
+  KICK_DAMAGE,
+  KICK_RANGE,
+  PLAYER_DOWN_TIME,
+  PLAYER_MAX_HP,
+  PLAYER_REGEN_DELAY,
+  PLAYER_REGEN_RATE,
+} from './combat.js';
 
 /** Сколько снега уходит на горсть, которую кидают в лицо. */
 const LOOSE_SNOW = 5;
 /** Радиус, в котором сугробы дают снег быстрее. */
 const MOUND_RANGE = 3.4;
-/** Дальность пинка по глыбе льда. */
-const KICK_RANGE = 2.4;
-const KICK_COOLDOWN = 0.45;
-const KICK_DAMAGE = 1;
-/** Насколько глыба должна быть перед игроком. */
-const KICK_ARC = 0.35;
 const SPAWN = { x: 0, z: 0 };
+
+/** Заглушка ввода, пока игрок сбит: ничего не нажимается. */
+const NULL_INPUT = {
+  active: true,
+  isDown: () => false,
+  wasPressed: () => false,
+  takeLook: () => ({ x: 0, y: 0 }),
+  left: false,
+  leftPressed: false,
+  rightPressed: false,
+  fallback: true,
+  sensitivityScale: 1,
+};
 
 const ITEM_NAMES = { ice: 'осколок льда', stone: 'камешек' };
 
@@ -21,7 +40,8 @@ const ITEM_NAMES = { ice: 'осколок льда', stone: 'камешек' };
  *
  * Бросок в два зажатия: первое лепит снежок (он остаётся в руке), второе —
  * замах, и чем дольше держишь, тем быстрее полетит. Плюс пинок ногой по льду,
- * горсть снега в лицо и подбор осколков с камешками.
+ * горсть снега в лицо, подбор осколков с камешками и бой со снеговиком:
+ * снежки бьют по здоровью, ледяной — больнее всех.
  */
 export class GameSession {
   constructor({
@@ -37,6 +57,7 @@ export class GameSession {
     hud,
     world,
     mounds = [],
+    bot = null,
   }) {
     this.input = input;
     this.player = player;
@@ -50,6 +71,16 @@ export class GameSession {
     this.hud = hud;
     this.world = world || { circles: [], boxes: [] };
     this.mounds = mounds;
+    /** Снеговик-боец — учится всему тому же, что умеет игрок. */
+    this.bot = bot;
+
+    /** Здоровье игрока: восстанавливается, если по нему не попадали. */
+    this.health = new Health(PLAYER_MAX_HP, {
+      regenDelay: PLAYER_REGEN_DELAY,
+      regenRate: PLAYER_REGEN_RATE,
+    });
+    this.downed = false;
+    this.downT = 0;
 
     this.active = false;
     /** 'idle' | 'scoop' | 'pack' | 'windup' */
@@ -72,6 +103,10 @@ export class GameSession {
       iceTaken: 0,
       stoneTaken: 0,
       loose: 0,
+      hits: 0,
+      damage: 0,
+      kills: 0,
+      downs: 0,
     };
 
     this._origin = new Vector3();
@@ -126,6 +161,10 @@ export class GameSession {
     this.inventory.reset();
     this.snowballs.reset();
     this.supplies.reset();
+    this.health.reset();
+    this.downed = false;
+    this.downT = 0;
+    if (this.bot) this.bot.reset();
     this.mode = 'idle';
     this.charge = 0;
     this.windup = 0;
@@ -137,27 +176,52 @@ export class GameSession {
     this.hud.setTally(this.stats);
     this.hud.setItem(null);
     this.hud.setPrompt(null);
+    this.hud.setHealth(this.health);
+    this.hud.setDowned(false);
+    this.hud.setTarget(null);
   }
 
   // ------------------------------------------------------------------ frame
 
   update(dt) {
     if (!this.active) return;
-    const { input, player, cameraRig, inventory } = this;
+    const { player, cameraRig, inventory } = this;
+    this.health.update(dt);
+
+    // Сбитого игрока никто не слушает: ни клавиш, ни мыши.
+    if (this.downed) {
+      this.downT = Math.max(0, this.downT - dt);
+      if (this.downT <= 0) this._revivePlayer();
+    }
+    const input = this.downed ? NULL_INPUT : this.input;
 
     cameraRig.updateLook(dt, input);
 
     player.load = inventory.load;
-    player.actionSlow =
-      this.mode === 'scoop' ? 0.7 : this.mode === 'pack' ? 0.86 : this.mode === 'windup' ? 0.9 : 1;
+    player.actionSlow = this.downed
+      ? 0.25
+      : this.mode === 'scoop'
+        ? 0.7
+        : this.mode === 'pack'
+          ? 0.86
+          : this.mode === 'windup'
+            ? 0.9
+            : 1;
     player.update(dt, input, cameraRig.yaw, this.world);
     cameraRig.updateTransform(dt, player);
 
-    this._updateScoop(dt);
-    this._updateThrow(dt);
-    this._updateLooseThrow();
-    this._updateKick(dt);
-    this._updatePickup(dt);
+    if (this.downed) {
+      this.mode = 'idle';
+      this.charge = 0;
+      this.windup = 0;
+      this.scooping = false;
+    } else {
+      this._updateScoop(dt);
+      this._updateThrow(dt);
+      this._updateLooseThrow();
+      this._updateKick(dt);
+      this._updatePickup(dt);
+    }
 
     this.viewModel.sync({
       mode: this.mode,
@@ -171,9 +235,9 @@ export class GameSession {
     this.viewModel.update(dt);
 
     this._computeAim();
+    this._updateBot(dt);
 
-    const colliders = this.supplies.colliders();
-    this.snowballs.update(dt, this.world, colliders);
+    this.snowballs.update(dt, this.world, this._targets());
 
     // Траектория видна всегда, когда в руке лежит слепленный снежок:
     // во время замаха она вытягивается вместе со скоростью.
@@ -485,10 +549,153 @@ export class GameSession {
     return this._aim;
   }
 
+  // ------------------------------------------------------------------ бот и цели
+
+  /** Цели для летящих снежков: глыбы, бот и сам игрок. */
+  _targets() {
+    const list = this.supplies.colliders();
+    if (this.bot) list.push(...this.bot.hitboxes());
+    if (this.health.alive) list.push(...this._playerHitboxes());
+    return list;
+  }
+
+  /** Два шара вместо тела игрока: грудь и голова. */
+  _playerHitboxes() {
+    const p = this.player.position;
+    return [
+      {
+        kind: 'actor',
+        actor: 'player',
+        faction: 'player',
+        x: p.x,
+        y: p.y + 1.05,
+        z: p.z,
+        radius: 0.44,
+        ref: this.health,
+      },
+      {
+        kind: 'actor',
+        actor: 'player',
+        faction: 'player',
+        x: p.x,
+        y: p.y + 1.62,
+        z: p.z,
+        radius: 0.3,
+        ref: this.health,
+      },
+    ];
+  }
+
+  _updateBot(dt) {
+    if (!this.bot) return;
+    this.bot.update(dt, {
+      position: this.player.position,
+      velocity: this.player.velocity,
+      alive: this.health.alive && !this.downed,
+    });
+  }
+
+  // ------------------------------------------------------------------ урон
+
+  /** Снежок прилетел в игрока. */
+  _hurtPlayer(damage) {
+    if (this.downed || !this.health.alive) return 0;
+    const applied = this.health.damage(damage);
+    if (!applied) return 0;
+
+    this.hud.hurt(applied);
+    this.sfx.hurt();
+    this.cameraRig.kickDip = Math.max(this.cameraRig.kickDip, 0.1 + Math.min(0.25, applied / 120));
+
+    this._handPos.copyFrom(this.player.position);
+    this._handPos.y += 1.5;
+    this.fx.burst(this._handPos, 6, applied > 20);
+
+    if (!this.health.alive) this._downPlayer();
+    return applied;
+  }
+
+  /** Игрока сбили: он падает и встаёт на старте. */
+  _downPlayer() {
+    this.downed = true;
+    this.downT = PLAYER_DOWN_TIME;
+    this.mode = 'idle';
+    this.charge = 0;
+    this.windup = 0;
+    this.scooping = false;
+    this.inventory.reset();
+    this.stats.downs++;
+    this.snowballs.updatePreview(this._origin, this._aim, 'plain', 0, false);
+    this.cameraRig.kickDip = 0.85;
+    this.hud.setDowned(true);
+    this.hud.setHealth(this.health);
+    this.hud.setPrompt(null);
+    this.hud.toast('Снежком в голову — встаёшь заново', 2600);
+    this.sfx.destroy();
+  }
+
+  _revivePlayer() {
+    this.downed = false;
+    this.downT = 0;
+    this.health.revive();
+    this.player.spawn(SPAWN.x, SPAWN.z);
+    this.cameraRig.yaw = 0;
+    this.cameraRig.pitch = -0.05;
+    this.hud.setDowned(false);
+    this.hud.setHealth(this.health);
+    this.hud.toast('Снова в строю — снег рассыпался, руки пусты', 2200);
+    this.sfx.respawn();
+  }
+
+  /** Горсть снега в лицо: белая пелена на несколько секунд. */
+  _blindPlayer() {
+    this.hud.blind(BLIND_TIME);
+    this.sfx.blind();
+  }
+
+  /** Снежок попал в бота. */
+  _damageBot(info) {
+    if (!this.bot || !this.bot.alive) return;
+    const applied = this.bot.takeHit(info.damage || 0);
+    if (!applied) return;
+
+    this.stats.hits++;
+    this.stats.damage += applied;
+    this.hud.hit(applied >= 24);
+    this.hud.popup(`−${applied}`, 'dmg');
+    this.sfx.hit(applied >= 24);
+
+    if (!this.bot.alive) {
+      this.stats.kills++;
+      this.hud.popup('снеговик рассыпался', 'kill');
+      this.hud.toast('Снеговик рассыпался — вернётся через несколько секунд', 2400);
+      this.sfx.destroy();
+    }
+    this.hud.setTally(this.stats);
+  }
+
   // ------------------------------------------------------------------ impacts
 
   _onImpact(info) {
     const { hud } = this;
+
+    if (info.type === 'actor') {
+      const actor = info.actor || (info.collider && info.collider.actor);
+      if (actor === 'bot') {
+        this._damageBot(info);
+        return;
+      }
+      if (actor === 'player') {
+        if (this.downed) return;
+        if (info.kind === 'loose' || info.damage <= 0) {
+          this._blindPlayer();
+          hud.popup('снег в лицо');
+          return;
+        }
+        this._hurtPlayer(info.damage);
+        return;
+      }
+    }
 
     if (info.type === 'slab' && info.collider && info.collider.ref) {
       const slab = info.collider.ref;
@@ -519,6 +726,11 @@ export class GameSession {
   _updateHud(dt) {
     const { hud, inventory } = this;
 
+    hud.setHealth(this.health);
+    if (this.bot) {
+      const status = this.bot.status(this.player.position);
+      hud.setTarget(status.distance < 90 ? status : null);
+    }
     hud.setSnow(inventory.snow, inventory.balls, this.scooping, this.nearMound, inventory.hasBall);
 
     if (this.mode === 'pack') {
@@ -536,6 +748,7 @@ export class GameSession {
       hud.setCharge(0, false, '', '');
     }
 
+    if (this.downed) hud.setCharge(0, false, '', '');
     hud.update(dt);
   }
 }
@@ -544,4 +757,4 @@ function currentKind(inventory) {
   return inventory.item || 'plain';
 }
 
-export { LOOSE_SNOW, KICK_RANGE, KICK_COOLDOWN };
+export { LOOSE_SNOW, KICK_RANGE, KICK_COOLDOWN, SPAWN };

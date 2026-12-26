@@ -85,6 +85,7 @@ export class SnowballSystem {
         trail,
         active: false,
         kind: 'plain',
+        faction: 'player',
         radius: 0.12,
         charge: 0,
         windup: 0,
@@ -136,8 +137,9 @@ export class SnowballSystem {
   /**
    * @param {Vector3} origin точка броска (рукавица)
    * @param {Vector3} direction нормализованное направление
-   * @param {{kind?: string, charge?: number, windup?: number, spread?: number}} opts
-   *   charge — плотность кома (размер и урон), windup — замах (скорость).
+   * @param {{kind?: string, charge?: number, windup?: number, spread?: number, faction?: string}} opts
+   *   charge — плотность кома (размер и урон), windup — замах (скорость),
+   *   faction — чей бросок: свои цели он не задевает.
    */
   throwBall(origin, direction, opts = {}) {
     const kind = SNOW_KINDS[opts.kind] ? opts.kind : 'plain';
@@ -160,6 +162,7 @@ export class SnowballSystem {
 
     slot.active = true;
     slot.kind = kind;
+    slot.faction = opts.faction || 'player';
     slot.charge = charge;
     slot.windup = windup;
     slot.radius = radius;
@@ -217,13 +220,15 @@ export class SnowballSystem {
         const pos = slot.mesh.position;
 
         for (const col of colliders) {
+          // Свой по своим не попадает, разбитые глыбы и сбитые бойцы — тоже мимо.
+          if (col.faction && col.faction === slot.faction) continue;
           if (col.ref && col.ref.alive === false) continue;
           const dx = pos.x - col.x;
           const dy = pos.y - col.y;
           const dz = pos.z - col.z;
           const reach = col.radius + slot.radius;
           if (dx * dx + dy * dy + dz * dz <= reach * reach) {
-            impact = { type: 'slab', collider: col };
+            impact = { type: col.kind === 'actor' ? 'actor' : 'slab', collider: col };
             break;
           }
         }
@@ -294,12 +299,19 @@ export class SnowballSystem {
     } else if (impact.type === 'slab') {
       this.fx.burst(pos, Math.round(def.burst * 1.2), false);
       this.fx.debrisBurst(pos, 5, 3);
+    } else if (impact.type === 'actor') {
+      // Снежок разбивается о шубу бойца: пыль, брызги, хруст.
+      this.fx.burst(pos, Math.round(def.burst * 1.1), big);
+      if (big) this.fx.debrisBurst(pos, 4, 2.6);
+      this.sfx.splat(slot.radius * 1.6);
     }
 
     this.onHit({
       type: impact.type,
       position: pos.clone(),
       collider: impact.collider || null,
+      actor: impact.collider ? impact.collider.actor || null : null,
+      faction: slot.faction,
       kind,
       charge: slot.charge,
       windup: slot.windup,

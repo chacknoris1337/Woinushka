@@ -20,6 +20,8 @@
       <canvas id="game" tabindex="0" aria-label="Игровое поле"></canvas>
       <div id="vignette"></div>
       <div id="frost"></div>
+      <div id="hurt"></div>
+      <div id="blind"></div>
 
       <div id="hud" class="hidden">
         <header class="hud-top">
@@ -34,6 +36,7 @@
             <div class="tally-row"><span>лёд</span><b id="tallyIce">0</b></div>
             <div class="tally-row"><span>камни</span><b id="tallyStone">0</b></div>
             <div class="tally-row"><span>горсти</span><b id="tallyLoose">0</b></div>
+            <div class="tally-row"><span>сбито</span><b id="tallyKills">0</b></div>
           </div>
         </header>
 
@@ -56,6 +59,16 @@
         </div>
         <div id="popups" class="popups"></div>
 
+        <div id="target" class="target hidden">
+          <div class="target-head">
+            <b id="targetName">Снеговик-боец</b>
+            <span id="targetHp">100</span>
+            <span id="targetDist">0 м</span>
+          </div>
+          <div class="bar target-bar"><i id="targetFill"></i></div>
+          <div class="target-note" id="targetNote">осматривается</div>
+        </div>
+
         <footer class="hud-bottom">
           <div class="panel hands-panel">
             <div class="panel-head">
@@ -68,6 +81,15 @@
               <span id="loadMark" class="load-mark">ноша лёгкая</span>
             </div>
             <div class="supply-hint" id="snowHint">Зажми <kbd>F</kbd> — нагреби снега</div>
+          </div>
+
+          <div class="panel hp-panel" id="hpPanel">
+            <div class="panel-head">
+              <span>ЗДОРОВЬЕ</span>
+              <b><i id="hpValue">100</i> / 100</b>
+            </div>
+            <div class="bar hp-bar"><i id="hpFill"></i></div>
+            <div class="hp-state" id="hpState">в порядке</div>
           </div>
 
           <div class="panel item-panel" id="itemSlot">
@@ -101,7 +123,7 @@
 
       <div id="menu" class="overlay menu">
         <div class="menu-card">
-          <div class="menu-kicker">Тестовая карта · вид от первого лица · 0 ботов</div>
+          <div class="menu-kicker">Тестовая карта · вид от первого лица · 1 бот</div>
           <h1>СНЕЖНАЯ<br /><em>ВОЙНУШКА</em></h1>
           <p class="menu-lead">
             Зажми <kbd>F</kbd> и нагреби снега в руки. Первое зажатие <kbd>ЛКМ</kbd> лепит снежок —
@@ -109,6 +131,12 @@
             Разбей глыбу льда снежком или просто пни её (<kbd>V</kbd>) и покрой снежок ледяной
             коркой, а камешек со снега облепи снегом — полетит быстрее всех и больно ударит.
             Можно и просто швырнуть горсть снега в лицо: ослепит, но не ударит.
+          </p>
+          <p class="menu-lead menu-bot">
+            На поле бродит <b>снеговик-боец</b>: он грест снег, лепит снежок, отводит руку
+            на замах, пинает лёд и целится в тебя с упреждением. Снежки теперь бьют по
+            здоровью, сильнее всего — <b>ледяной</b>. Попадёшь — и снеговик рассыпается,
+            но через несколько секунд возвращается. Собьют тебя — встанешь на старте.
           </p>
           <div class="menu-grid">
             <div><kbd>WASD</kbd> / <kbd>Shift</kbd> — ходить и бегать</div>
@@ -123,7 +151,7 @@
             <div><kbd>Esc</kbd> — пауза</div>
           </div>
           <button id="startBtn" class="cta">В БОЙ <span>→</span></button>
-          <div class="menu-foot">1 игрок · снежная карта 340 × 340 м · лёд и камни на снегу</div>
+          <div class="menu-foot">1 игрок против 1 бота · карта 340 × 340 м · лёд и камни на снегу</div>
         </div>
       </div>
 
@@ -137,6 +165,7 @@
             <div><b id="pauseIce">0</b><span>глыб льда</span></div>
             <div><b id="pauseStone">0</b><span>камешков</span></div>
             <div><b id="pauseThrows">0</b><span>бросков</span></div>
+            <div><b id="pauseKills">0</b><span>снеговиков</span></div>
           </div>
           <button id="restartBtn" class="ghost">Сбросить и встать на старт</button>
         </div>

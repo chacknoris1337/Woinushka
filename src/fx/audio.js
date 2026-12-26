@@ -168,6 +168,19 @@ export class Sfx {
     if (headshot) this._tone({ type: 'sine', freq: 1980, duration: 0.12, gain: 0.06, delay: 0.03 });
   }
 
+  /** Снежок прилетел в игрока — глухой удар и хруст. */
+  hurt() {
+    if (!this.ready) return;
+    this._noiseBurst({ duration: 0.24, type: 'lowpass', freq: 900, freqEnd: 160, q: 0.7, gain: 0.2 });
+    this._tone({ type: 'sine', freq: 190, freqEnd: 70, duration: 0.28, gain: 0.12 });
+  }
+
+  /** Ослепление снегом в лицо: шипящий вдох. */
+  blind() {
+    if (!this.ready) return;
+    this._noiseBurst({ duration: 0.5, type: 'highpass', freq: 1800, freqEnd: 4200, q: 0.6, gain: 0.1 });
+  }
+
   destroy() {
     if (!this.ready) return;
     this._noiseBurst({ duration: 0.45, type: 'lowpass', freq: 1600, freqEnd: 180, q: 0.7, gain: 0.24 });
