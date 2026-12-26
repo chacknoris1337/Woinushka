@@ -39,6 +39,12 @@ const startBtn = document.getElementById('startBtn');
 const resumeBtn = document.getElementById('resumeBtn');
 const restartBtn = document.getElementById('restartBtn');
 const errorBanner = document.getElementById('errorBanner');
+const staleBanner = document.getElementById('staleBanner');
+const reloadBtn = document.getElementById('reloadBtn');
+const botIntroEl = document.getElementById('botIntro');
+
+/** Номер сборки. Меняется вместе с public/version.json — по нему ловим кэш. */
+const BUILD = 10;
 const botMarkerEl = document.getElementById('botMarker');
 const botMarkerDistEl = document.getElementById('botMarkerDist');
 
@@ -50,6 +56,33 @@ function showError(message) {
 }
 window.addEventListener('error', (event) => showError(event.message || 'неизвестная'));
 window.addEventListener('unhandledrejection', (event) => showError(String(event.reason)));
+reloadBtn?.addEventListener('click', () => window.location.reload());
+
+/**
+ * Страница могла открыться до сборки — тогда в ней просто нет снеговика.
+ * Сравниваем свой номер сборки с version.json и предлагаем обновиться.
+ */
+async function checkVersion() {
+  try {
+    const response = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (!data || !data.build || Number(data.build) === BUILD) return;
+    if (!staleBanner || !staleBanner.classList.contains('hidden')) return;
+    const text = document.getElementById('staleText');
+    if (text) {
+      text.textContent =
+        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой есть снеговик-боец. `
+        + 'Страница обновится сама через несколько секунд.';
+    }
+    staleBanner.classList.remove('hidden');
+    setTimeout(() => window.location.reload(), 9000);
+  } catch {
+    // без сети живём дальше: это не критично
+  }
+}
+checkVersion();
+setInterval(checkVersion, 6000);
 
 const hud = new Hud();
 const sfx = new Sfx();
@@ -196,13 +229,35 @@ const session = new GameSession({
 // flow
 // ---------------------------------------------------------------------------
 
+/** Большая надпись в центре: где снеговик и что делать, если его не видно. */
+function showBotIntro() {
+  if (!botIntroEl) return;
+  if (!bot) {
+    botIntroEl.innerHTML = '<b>СНЕГОВИК НЕ СОЗДАЛСЯ</b>'
+      + '<span>смотри красную плашку внизу экрана</span>';
+    botIntroEl.classList.add('bad');
+  } else {
+    const dx = bot.position.x - player.position.x;
+    const dz = bot.position.z - player.position.z;
+    const distance = Math.hypot(dx, dz);
+    botIntroEl.innerHTML = '<b>СНЕГОВИК-БОЕЦ</b>'
+      + `<span>${distance.toFixed(1)} м прямо перед тобой · ${Math.round(bot.health.hp)} HP</span>`
+      + '<em>не видно? нажми B — он встанет вплотную</em>';
+    botIntroEl.classList.remove('bad');
+  }
+  botIntroEl.classList.remove('hidden');
+  clearTimeout(showBotIntro._timer);
+  showBotIntro._timer = setTimeout(() => botIntroEl.classList.add('hidden'), 7000);
+}
+
 function beginGame() {
   sfx.init();
   menuEl.classList.add('hidden');
   pauseEl.classList.add('hidden');
   session.begin();
   input.requestLock();
-  hud.toast('Снеговик-боец прямо перед тобой, машет — это он и есть. F — снег, ЛКМ — лепить и бросать', 4600);
+  showBotIntro();
+  hud.toast('F — снег · ЛКМ — лепить и бросать · B — поставить снеговика перед собой', 4200);
 }
 
 function pauseGame() {
@@ -312,7 +367,12 @@ engine.runRenderLoop(() => {
   }
 
   fx.update(dt);
-  updateBotMarker();
+  try {
+    updateBotMarker();
+  } catch {
+    // маркер — украшение, из-за него рендер падать не должен
+    botMarkerEl?.classList.add('hidden');
+  }
   sky.update(dt, cameraRig.camera.position);
   hud.showLockHint(input.fallback && !input.locked && session.active);
   scene.render();
