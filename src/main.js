@@ -23,7 +23,6 @@ import { SnowInventory } from './gameplay/inventory.js';
 import { SupplyField } from './gameplay/supplies.js';
 import { SnowballSystem } from './gameplay/snowballs.js';
 import { GameSession } from './gameplay/gameSession.js';
-import { SnowBot } from './entities/snowBot.js';
 import { createMatchBots } from './gameplay/match.js';
 import { Hud } from './ui/hud.js';
 import { projectPoint } from './ui/targetMarker.js';
@@ -43,9 +42,10 @@ const errorBanner = document.getElementById('errorBanner');
 const staleBanner = document.getElementById('staleBanner');
 const reloadBtn = document.getElementById('reloadBtn');
 const botIntroEl = document.getElementById('botIntro');
+const rosterNoteEl = document.getElementById('rosterNote');
 
 /** Номер сборки. Меняется вместе с public/version.json — по нему ловим кэш. */
-const BUILD = 11;
+const BUILD = 12;
 const botMarkerEl = document.getElementById('botMarker');
 const botMarkerDistEl = document.getElementById('botMarkerDist');
 
@@ -208,6 +208,22 @@ try {
   console.error('Снеговики не создались', error);
   showError(`снеговики не создались: ${error.message}`);
 }
+
+// Что реально стоит на карте — видно ещё в меню, до старта.
+function updateRosterNote() {
+  const allies = bots.filter((b) => b.team === 'ally').length;
+  const enemies = bots.filter((b) => b.team === 'enemy').length;
+  console.info(`на карте: ${allies} своих + ты, ${enemies} врагов`);
+  if (!rosterNoteEl) return;
+  if (bots.length) {
+    rosterNoteEl.textContent = `на карте: ${allies} своих + ты против ${enemies} врагов`;
+    rosterNoteEl.classList.remove('bad');
+  } else {
+    rosterNoteEl.textContent = 'снеговики не создались — смотри красную плашку внизу';
+    rosterNoteEl.classList.add('bad');
+  }
+}
+updateRosterNote();
 
 const session = new GameSession({
   input,

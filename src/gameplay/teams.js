@@ -10,9 +10,9 @@ export const TEAM_ENEMY = 'enemy';
 export const ALLY_BOTS = 9;
 export const ENEMY_BOTS = 10;
 
-/** Где появляются команды: свои вокруг старта, враги — в поле перед ним. */
-export const ALLY_SPAWN = { x: 0, z: -7, radius: 14 };
-export const ENEMY_SPAWN = { x: 0, z: 62, radius: 26 };
+/** Где появляются команды: свои кольцом вокруг игрока, враги — в поле перед ним. */
+export const ALLY_SPAWN = { x: 0, z: 2, radius: 11 };
+export const ENEMY_SPAWN = { x: 0, z: 44, radius: 14 };
 
 export const TEAM_NAMES = {
   [TEAM_ALLY]: 'свои',

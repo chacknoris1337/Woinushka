@@ -20,7 +20,8 @@ function check(name, ok, detail = '') {
 }
 
 // Element ids referenced by src/main.js
-const mainIds = ['game', 'menu', 'pause', 'loading', 'startBtn', 'resumeBtn', 'restartBtn', 'hud'];
+const mainIds = ['game', 'menu', 'pause', 'loading', 'startBtn', 'resumeBtn', 'restartBtn', 'hud',
+  'rosterNote'];
 for (const id of mainIds) {
   check(`#${id} exists`, !!document.getElementById(id));
 }
@@ -88,7 +89,7 @@ check('menu explains packing snow', /F/.test(document.getElementById('menu').tex
 check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
 check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
 check('menu mentions the summon key', /<kbd>B<\/kbd>/.test(document.getElementById('menu').innerHTML));
-check('page carries a build stamp', /сборка\s*11/i.test(document.body.textContent));
+check('page carries a build stamp', /сборка\s*12/i.test(document.body.textContent));
 check('stale page warning exists', !!document.getElementById('staleBanner')
   && !!document.getElementById('reloadBtn'));
 check('bot intro banner exists', !!document.getElementById('botIntro'));
@@ -96,6 +97,9 @@ check('stale warning starts hidden',
   document.getElementById('staleBanner').classList.contains('hidden'));
 check('bot marker starts hidden', document.getElementById('botMarker').classList.contains('hidden'));
 check('error banner starts hidden', document.getElementById('errorBanner').classList.contains('hidden'));
+check('menu promises a flat field', /ровное поле|поле ровное/i.test(
+  document.getElementById('menu').textContent));
+check('menu shows the roster line', !!document.getElementById('rosterNote'));
 check('menu introduces the teams', /9 своих|девять своих/i.test(
   document.getElementById('menu').textContent));
 check('menu warns about ice damage', /ледяной/i.test(document.getElementById('menu').textContent));

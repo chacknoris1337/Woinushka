@@ -453,9 +453,11 @@ for (const kind of ['plain', 'ice', 'stone', 'loose']) {
 {
   const slab = supplies.slabs[1];
   lastHit = null;
+  const slabZ = slab.z - 6;
+  const slabFrom = new Vector3(slab.x, terrainHeight(slab.x, slabZ) + 1.3, slabZ);
   snowballs.throwBall(
-    new Vector3(slab.x, slab.y + 0.2, slab.z - 5),
-    new Vector3(0, 0.05, 1).normalize(),
+    slabFrom,
+    new Vector3(slab.x, slab.y + 0.15, slab.z).subtract(slabFrom).normalize(),
     { kind: 'stone', charge: 1 },
   );
   simulate(1.2, supplies.colliders());
@@ -1316,6 +1318,50 @@ console.log('\n--- матч 10 на 10 ---');
   check('враги стоят впереди, за полем',
     enemies.every((b) => b.position.z > 30 && Math.abs(b.position.x) < 34),
     `ближний враг на z=${Math.min(...enemies.map((b) => b.position.z)).toFixed(1)}`);
+
+  // Что видно со старта: карта плоская, значит бой виден, а не спрятан за холмами.
+  {
+    const eyeGround = terrainHeight(0, 0);
+    const standAt = {
+      position: new Vector3(0, eyeGround, 0),
+      eyeHeight: 1.66,
+      bobX: 0,
+      bobY: 0,
+      landDip: 0,
+      speed: 0,
+    };
+    const rig0 = new FirstPersonCameraRig(scene);
+    rig0.yaw = 0;
+    rig0.pitch = -0.03;
+    rig0.updateTransform(1 / 60, standAt);
+    const eye = new Vector3(0, eyeGround + 1.66, 0);
+    const seen = [];
+    let blocked = 0;
+    for (const b of roster) {
+      const dist = Math.hypot(b.position.x, b.position.z);
+      const head = new Vector3(b.position.x, b.position.y + 2.0, b.position.z);
+      const p = projectPoint(head, rig0.camera, 1280, 720);
+      if (!p.onScreen) continue;
+      const dir = head.subtract(eye);
+      const len = dir.length();
+      const ray = raycastTerrain(eye, dir.normalize(), len, 0.7);
+      if (ray.hit && ray.dist < len - 1.5) {
+        blocked++;
+        continue;
+      }
+      seen.push({ team: b.team, dist, px: Math.round((2.0 / Math.max(dist, 0.1)) * (360 / Math.tan(0.4))) });
+    }
+    const seenAllies = seen.filter((x) => x.team === TEAM_ALLY).length;
+    const seenEnemies = seen.filter((x) => x.team === TEAM_ENEMY).length;
+    const nearestAlly = Math.min(...allies.map((b) => Math.hypot(b.position.x, b.position.z)));
+    const nearestEnemy = Math.min(...enemies.map((b) => Math.hypot(b.position.x, b.position.z)));
+    check('со старта видно своих', seenAllies >= 4,
+      `${seenAllies} своих на экране, ближний в ${nearestAlly.toFixed(1)} м`);
+    check('со старта видно врагов', seenEnemies >= 5,
+      `${seenEnemies} врагов на экране, ближний в ${nearestEnemy.toFixed(1)} м; за холмом ${blocked}`);
+    check('ближний снеговик крупный на экране',
+      seen.some((x) => x.px >= 60), `самый крупный ${Math.max(...seen.map((x) => x.px))} px`);
+  }
 
   check('свои в синем, враги в красном',
     allies.every((b) => b.colors === roster.find((x) => x.team === TEAM_ALLY).colors)

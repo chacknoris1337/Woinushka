@@ -715,6 +715,18 @@ kbd {
   transform: translateY(0) scale(0.985);
 }
 
+.roster-note {
+  margin-top: 16px;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(190, 226, 255, 0.86);
+}
+
+.roster-note.bad {
+  color: #ffb4b4;
+}
+
 .menu-foot {
   margin-top: 18px;
   font-size: 10.5px;
