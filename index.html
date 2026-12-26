@@ -4,8 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0b1623" />
-    <title>Снежная войнушка — тестовая карта</title>
-    <meta name="description" content="3D-прототип снежной войнушки на Babylon.js: лепи снежки, заряжай бросок и разноси снеговиков." />
+    <title>Снежная войнушка — снег, лёд и камни</title>
+    <meta
+      name="description"
+      content="3D-прототип снежной войнушки на Babylon.js от первого лица: нагреби снега, слепи снежок, облепи льдом или камешком и бросай."
+    />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230e2036'/%3E%3Ctext x='32' y='45' font-size='40' text-anchor='middle' fill='%23cfeaff'%3E%E2%9D%84%3C/text%3E%3C/svg%3E"
@@ -24,13 +27,13 @@
             <span class="brand-flake">❄</span>
             <span class="brand-text">
               <strong>СНЕЖНАЯ ВОЙНУШКА</strong>
-              <small>Тестовая карта · снежки и мишени</small>
+              <small>Первый взгляд из-под шапки</small>
             </span>
           </div>
-          <div class="stats">
-            <div class="stat"><b id="statScore">0</b><span>очки</span></div>
-            <div class="stat"><b id="statKills">0</b><span>снеговиков</span></div>
-            <div class="stat"><b id="statHits">0</b><span>попаданий</span></div>
+          <div class="tally">
+            <div class="tally-row"><span>лёд</span><b id="tallyIce">0</b></div>
+            <div class="tally-row"><span>камни</span><b id="tallyStone">0</b></div>
+            <div class="tally-row"><span>горсти</span><b id="tallyLoose">0</b></div>
           </div>
         </header>
 
@@ -54,30 +57,40 @@
         <div id="popups" class="popups"></div>
 
         <footer class="hud-bottom">
-          <div class="panel supply-panel">
-            <div class="panel-head"><span>СНЕГ</span><b id="snowValue">100</b></div>
+          <div class="panel hands-panel">
+            <div class="panel-head">
+              <span>СНЕГ В РУКАХ</span>
+              <b><i id="snowValue">0</i> / 100</b>
+            </div>
             <div class="bar"><i id="snowFill"></i><div class="bar-ticks"></div></div>
-            <div class="supply-hint" id="snowHint">Зажми <kbd>F</kbd> рядом со снегом</div>
+            <div class="hands-meta">
+              <span id="ballCount">снежков: 0</span>
+              <span id="loadMark" class="load-mark">ноша лёгкая</span>
+            </div>
+            <div class="supply-hint" id="snowHint">Зажми <kbd>F</kbd> — нагреби снега</div>
           </div>
 
-          <div class="panel type-panel">
-            <div class="panel-head"><span>СНЕЖОК</span><b>Q — сменить</b></div>
-            <div class="chips" id="typeChips"></div>
+          <div class="panel item-panel" id="itemSlot">
+            <div class="item-badge" id="itemIcon"></div>
+            <div class="item-text">
+              <b id="itemName">Руки пусты</b>
+              <span id="itemHint">Найди глыбу льда или камешек</span>
+            </div>
           </div>
 
           <div class="panel controls-panel">
-            <div class="ctrl"><kbd>WASD</kbd><span>движение</span></div>
-            <div class="ctrl"><kbd>Shift</kbd><span>бег</span></div>
+            <div class="ctrl"><kbd>WASD</kbd><span>идти</span></div>
+            <div class="ctrl"><kbd>Shift</kbd><span>бежать</span></div>
             <div class="ctrl"><kbd>Space</kbd><span>прыжок</span></div>
-            <div class="ctrl"><kbd>ЛКМ</kbd><span>лепить / бросить</span></div>
+            <div class="ctrl"><kbd>ЛКМ</kbd><span>лепить / бросок</span></div>
             <div class="ctrl"><kbd>F</kbd><span>набрать снег</span></div>
-            <div class="ctrl"><kbd>ПКМ</kbd><span>прицел</span></div>
-            <div class="ctrl"><kbd>Q</kbd><span>тип снежка</span></div>
+            <div class="ctrl"><kbd>Q</kbd><span>кинуть снег в лицо</span></div>
+            <div class="ctrl"><kbd>E</kbd><span>подобрать</span></div>
             <div class="ctrl"><kbd>M</kbd><span>звук</span></div>
-            <div class="ctrl"><kbd>Esc</kbd><span>пауза</span></div>
           </div>
         </footer>
 
+        <div id="prompt" class="prompt hidden"></div>
         <div id="toast" class="toast"></div>
         <div id="lockHint" class="lock-hint hidden">
           Мышь не захвачена: зажми <kbd>ПКМ</kbd> и веди мышью, чтобы осмотреться
@@ -86,24 +99,26 @@
 
       <div id="menu" class="overlay menu">
         <div class="menu-card">
-          <div class="menu-kicker">Тестовая карта · 0 ботов</div>
+          <div class="menu-kicker">Тестовая карта · вид от первого лица · 0 ботов</div>
           <h1>СНЕЖНАЯ<br /><em>ВОЙНУШКА</em></h1>
           <p class="menu-lead">
-            Снег скрипит под ногами, руки в снегу. Лепи снежок, держи заряд — и запускай его
-            по снеговикам так, чтобы ком разлетался облаком.
+            Зажми <kbd>F</kbd> и нагреби снега в руки. Чем больше набрал — тем больше снежков
+            слепишь, но и тем тяжелее идти. ЛКМ лепит снежок, отпусти — бросок. Разбей глыбу льда
+            и покрой снежок ледяной коркой, или облепи найденный камешек снегом — полетит быстрее
+            и больнее. А можно просто швырнуть горсть снега в лицо: ослепит, но не ударит.
           </p>
           <div class="menu-grid">
             <div><kbd>WASD</kbd> / <kbd>Shift</kbd> — ходить и бегать</div>
             <div><kbd>Space</kbd> — прыжок</div>
-            <div><kbd>ЛКМ</kbd> — лепить, отпустить — бросок</div>
-            <div><kbd>F</kbd> — набрать снега в руки</div>
-            <div><kbd>ПКМ</kbd> — прицелиться</div>
-            <div><kbd>Q</kbd> — сменить тип снежка</div>
-            <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> — тип напрямую</div>
+            <div><kbd>F</kbd> (зажать) — нагрести снега</div>
+            <div><kbd>ЛКМ</kbd> (зажать) — лепить, отпустить — бросок</div>
+            <div><kbd>Q</kbd> / <kbd>ПКМ</kbd> — горсть снега в лицо</div>
+            <div><kbd>E</kbd> — подобрать лёд или камешек</div>
+            <div><kbd>M</kbd> — звук</div>
             <div><kbd>Esc</kbd> — пауза</div>
           </div>
           <button id="startBtn" class="cta">В БОЙ <span>→</span></button>
-          <div class="menu-foot">1 игрок · снег, ветер и десять снеговиков-мишеней</div>
+          <div class="menu-foot">1 игрок · снежная карта 340 × 340 м · лёд и камни на снегу</div>
         </div>
       </div>
 
@@ -111,14 +126,14 @@
         <div class="pause-card">
           <div class="menu-kicker">Пауза</div>
           <h2>ПЕРЕДЫШКА</h2>
-          <p>Снег не тает. Снеговики ждут.</p>
+          <p>Снег не тает. Руки мёрзнут.</p>
           <button id="resumeBtn" class="cta">ПРОДОЛЖИТЬ <span>→</span></button>
           <div class="pause-stats">
-            <div><b id="pauseScore">0</b><span>очки</span></div>
-            <div><b id="pauseHits">0</b><span>попаданий</span></div>
-            <div><b id="pauseKills">0</b><span>снеговиков</span></div>
+            <div><b id="pauseIce">0</b><span>глыб льда</span></div>
+            <div><b id="pauseStone">0</b><span>камешков</span></div>
+            <div><b id="pauseThrows">0</b><span>бросков</span></div>
           </div>
-          <button id="restartBtn" class="ghost">Сбросить счёт и позицию</button>
+          <button id="restartBtn" class="ghost">Сбросить и встать на старт</button>
         </div>
       </div>
 

@@ -1,307 +1,389 @@
 import { Vector3 } from '@babylonjs/core';
-import { SNOWBALL_TYPES } from './snowballTypes.js';
-import { terrainHeight } from '../world/terrain.js';
+import { PACK_TIME, SCOOP_RATE, packLabel } from './snowballKinds.js';
+import { raycastTerrain } from '../world/terrain.js';
 
-export const MAX_SNOW = 100;
-const CHARGE_TIME = 1.4;
-const MIN_SNOW_TO_PACK = 12;
+/** Сколько снега уходит на горсть, которую кидают в лицо. */
+const LOOSE_SNOW = 5;
+/** Радиус, в котором сугробы дают снег быстрее. */
+const MOUND_RANGE = 3.4;
+const SPAWN = { x: 0, z: 0 };
+
+const ITEM_NAMES = { ice: 'осколок льда', stone: 'камешек' };
 
 /**
- * Gameplay state machine: sculpting, scooping, throwing, scoring and pausing.
- * Kept free of DOM/WebGL details so it can be simulated headlessly.
+ * Один матч: набрать снега, слепить снежок, облепить льдом или камешком,
+ * бросить (или швырнуть горсть в лицо), разбить глыбы, собрать добро.
  */
 export class GameSession {
-  constructor({ input, player, cameraRig, snowballs, targets, fx, sfx, hud, scenery, world }) {
+  constructor({
+    input,
+    player,
+    cameraRig,
+    viewModel,
+    snowballs,
+    inventory,
+    supplies,
+    fx,
+    sfx,
+    hud,
+    world,
+    mounds = [],
+  }) {
     this.input = input;
     this.player = player;
-    this.camera = cameraRig;
+    this.cameraRig = cameraRig;
+    this.viewModel = viewModel;
     this.snowballs = snowballs;
-    this.targets = targets;
+    this.inventory = inventory;
+    this.supplies = supplies;
     this.fx = fx;
     this.sfx = sfx;
     this.hud = hud;
-    this.scenery = scenery;
-    this.world = world;
+    this.world = world || { circles: [], boxes: [] };
+    this.mounds = mounds;
 
     this.active = false;
-    this.started = false;
+    this.mode = 'idle';
+    this.charge = 0;
+    this.scooping = false;
+    this.scoopAccum = 0;
+    this.nearMound = false;
 
-    this.state = {
-      snow: MAX_SNOW,
-      charging: false,
-      charge: 0,
-      scooping: false,
-      typeIndex: 0,
-      aiming: false,
-      score: 0,
-      hits: 0,
-      kills: 0,
-      throws: 0,
+    this.stats = { throws: 0, iceBroken: 0, iceTaken: 0, stoneTaken: 0, loose: 0 };
+
+    this._origin = new Vector3();
+    this._aim = new Vector3();
+    this._targetPoint = new Vector3();
+    this._handPos = new Vector3();
+    this._throwFrom = new Vector3();
+
+    this.snowballs.onHit = (info) => this._onImpact(info);
+    this.supplies.onBreak = (slab, position) => {
+      this.sfx.destroy();
+      this.fx.debrisBurst(position, 14, 5);
+      this.hud.toast('Глыба льда раскололась — забери осколок', 2200);
     };
-
-    this._muzzle = new Vector3();
-    this._aimPoint = new Vector3();
-    this._dir = new Vector3();
-    this._ray = new Vector3();
-
-    this.snowballs.onHit = (result) => this._handleHit(result);
   }
 
-  // -------------------------------------------------------------------------
-  // lifecycle
-  // -------------------------------------------------------------------------
+  get state() {
+    return this.stats;
+  }
 
   begin() {
-    if (this.started) {
-      this.resume();
-      return;
-    }
-    this.started = true;
     this.active = true;
-    this.input.active = true;
-    this.input.reset();
     this.hud.show();
-    this.hud.setType(this.state.typeIndex);
-    this.hud.setSnow(this.state.snow, false, false);
-    this.hud.setStats(this.state.score, this.state.hits, this.state.kills);
+    this.hud.setTally(this.stats);
   }
 
   pause() {
-    if (!this.active) return;
     this.active = false;
-    this.input.active = false;
+    this.mode = 'idle';
+    this.charge = 0;
+    this.scooping = false;
     this.input.reset();
-    this.state.charging = false;
-    this.state.charge = 0;
-    this.state.scooping = false;
-    this.state.aiming = false;
-    this.player.charging = false;
-    this.player.scooping = false;
-    this.player.aiming = false;
-    this.player.setHeldSnowball(0);
-    this.snowballs.updatePreview(this._muzzle, this._dir, 0, 0, false);
-    this.hud.setCharge(0, false, this.state.typeIndex);
-    this.hud.setAiming(false);
-    this.hud.setPauseStats(this.state.score, this.state.hits, this.state.kills);
+    this.hud.setPrompt(null);
+    this.hud.setCharge(0, false, '');
+    this.hud.setPauseStats(this.stats);
   }
 
   resume() {
-    if (!this.started) {
-      this.begin();
-      return;
-    }
     this.active = true;
-    this.input.active = true;
-    this.input.reset();
   }
 
   reset() {
-    this.state.score = 0;
-    this.state.hits = 0;
-    this.state.kills = 0;
-    this.state.throws = 0;
-    this.state.snow = MAX_SNOW;
-    this.state.charging = false;
-    this.state.charge = 0;
-    this.state.scooping = false;
-    this.state.aiming = false;
-
-    this.player.charging = false;
-    this.player.scooping = false;
-    this.player.aiming = false;
-    this.player.setHeldSnowball(0);
-    this.player.spawn(0, 0);
-
-    this.camera.yaw = 0;
-    this.camera.pitch = -0.08;
-    this.camera._initialised = false;
-
-    this.targets.reset();
+    this.player.spawn(SPAWN.x, SPAWN.z);
+    this.cameraRig.yaw = 0;
+    this.cameraRig.pitch = -0.05;
+    this.inventory.reset();
     this.snowballs.reset();
-    this.hud.setStats(0, 0, 0);
-    this.hud.setCharge(0, false, this.state.typeIndex);
-    this.hud.setSnow(MAX_SNOW, false, false);
-    this.hud.toast('Счёт и позиция сброшены');
+    this.supplies.reset();
+    this.mode = 'idle';
+    this.charge = 0;
+    this.scooping = false;
+    this.scoopAccum = 0;
+    for (const key of Object.keys(this.stats)) this.stats[key] = 0;
+    this.hud.setTally(this.stats);
+    this.hud.setItem(null);
+    this.hud.setPrompt(null);
   }
 
-  // -------------------------------------------------------------------------
-  // helpers
-  // -------------------------------------------------------------------------
-
-  moundBonusNearby() {
-    const position = this.player.position;
-    let best = Infinity;
-    for (const mound of this.scenery.mounds) {
-      const d = Math.hypot(position.x - mound.x, position.z - mound.z) - mound.radius;
-      if (d < best) best = d;
-      if (best < 0.2) break;
-    }
-    return best < 1.6;
-  }
-
-  setType(index, announce = true) {
-    if (this.state.charging) return;
-    const count = SNOWBALL_TYPES.length;
-    const next = ((index % count) + count) % count;
-    if (next === this.state.typeIndex) return;
-    this.state.typeIndex = next;
-    this.hud.setType(next);
-    if (announce) {
-      const type = SNOWBALL_TYPES[next];
-      this.hud.toast(`Снежок: ${type.name} — ${type.desc}`);
-    }
-  }
-
-  /**
-   * Throw direction that lands where the crosshair points: march the camera
-   * ray until it meets snow or a snowman, then aim from the mitten at it.
-   */
-  aimFromMuzzle() {
-    const muzzle = this.player.getMuzzle(this._muzzle);
-    const camera = this.camera.camera;
-    const dir = this.camera.direction;
-    const origin = camera.position;
-
-    let aimDistance = 62;
-    for (let d = 3; d <= 105; d += 1.5) {
-      this._ray.set(origin.x + dir.x * d, origin.y + dir.y * d, origin.z + dir.z * d);
-      if (this._ray.y <= terrainHeight(this._ray.x, this._ray.z) + 0.12) {
-        aimDistance = d;
-        break;
-      }
-      if (this.targets.hitTest(this._ray, 0.05)) {
-        aimDistance = d;
-        break;
-      }
-    }
-
-    this._aimPoint.copyFrom(origin).addInPlace(dir.scale(aimDistance));
-    this._dir.copyFrom(this._aimPoint).subtractInPlace(muzzle);
-    const length = this._dir.length();
-    if (length < 0.001 || Vector3.Dot(this._dir, dir) / length < 0.25) {
-      this._dir.copyFrom(dir);
-    } else {
-      this._dir.scaleInPlace(1 / length);
-    }
-    return muzzle;
-  }
-
-  throwSnowball() {
-    if (!this.state.charging) return null;
-    const charge = this.state.charge;
-    const typeIndex = this.state.typeIndex;
-    const muzzle = this.aimFromMuzzle();
-
-    const slot = this.snowballs.throwBall(muzzle, this._dir, charge, typeIndex);
-    this.player.playThrow();
-    this.player.setHeldSnowball(0);
-    this.sfx.whoosh(charge);
-
-    this.state.charging = false;
-    this.state.charge = 0;
-    this.state.throws += 1;
-    this.player.charging = false;
-    this.snowballs.updatePreview(muzzle, this._dir, charge, typeIndex, false);
-    this.hud.setCharge(0, false, typeIndex);
-    if (this.state.throws === 1) {
-      this.hud.toast('Снежок летит по дуге — целься чуть выше', 2400);
-    }
-    return slot;
-  }
-
-  _handleHit(result) {
-    this.state.hits += 1;
-    this.state.score += result.points;
-    if (result.killed) this.state.kills += 1;
-    this.hud.hit(result.points, result);
-  }
-
-  // -------------------------------------------------------------------------
-  // frame
-  // -------------------------------------------------------------------------
+  // ------------------------------------------------------------------ frame
 
   update(dt) {
     if (!this.active) return;
+    const { input, player, cameraRig, inventory } = this;
 
-    const input = this.input;
-    const state = this.state;
-    const hud = this.hud;
+    cameraRig.updateLook(dt, input);
 
-    // Hotkeys.
-    if (input.wasPressed('KeyQ')) this.setType(state.typeIndex + 1);
-    if (input.wasPressed('Digit1')) this.setType(0);
-    if (input.wasPressed('Digit2')) this.setType(1);
-    if (input.wasPressed('Digit3')) this.setType(2);
-    if (input.wasPressed('KeyM')) {
-      const enabled = this.sfx.toggle();
-      hud.toast(enabled ? 'Звук включён' : 'Звук выключен', 1200);
+    player.load = inventory.load;
+    player.actionSlow = this.mode === 'scoop' ? 0.7 : this.mode === 'pack' ? 0.86 : 1;
+    player.update(dt, input, cameraRig.yaw, this.world);
+    cameraRig.updateTransform(dt, player);
+
+    this._updateScoop(dt);
+    this._updatePack(dt);
+    this._updateLooseThrow();
+    this._updatePickup(dt);
+
+    this.viewModel.sync({
+      mode: this.mode,
+      charge: this.charge,
+      load: inventory.load,
+      kind: inventory.kind(),
+      item: inventory.item,
+    });
+    this.viewModel.update(dt);
+
+    this._computeAim();
+
+    const colliders = this.supplies.colliders();
+    this.snowballs.update(dt, this.world, colliders);
+
+    const previewing = this.mode === 'pack' && this.charge > 0.08;
+    this.snowballs.updatePreview(
+      this._origin,
+      this._aim,
+      currentKind(inventory),
+      this.charge,
+      previewing,
+    );
+
+    this._updateHud(dt);
+  }
+
+  // ------------------------------------------------------------------ snow
+
+  _updateScoop(dt) {
+    const wants = this.input.isDown('KeyF') && this.mode !== 'pack';
+    this.nearMound = this._isNearMound();
+
+    if (!wants) {
+      this.scooping = false;
+      if (this.mode === 'scoop') this.mode = 'idle';
+      return;
     }
 
-    const nearMound = this.moundBonusNearby();
-    const type = SNOWBALL_TYPES[state.typeIndex];
-
-    // Start sculpting a snowball.
-    if (input.leftPressed && !state.charging && state.snow >= MIN_SNOW_TO_PACK) {
-      state.charging = true;
-      state.charge = 0;
-      this.sfx.pack();
-    }
-    if (input.leftPressed && !state.charging && state.snow < MIN_SNOW_TO_PACK) {
-      hud.toast('Мало снега — зажми F, чтобы нагрести', 1600);
+    if (this.inventory.full) {
+      this.scooping = false;
+      if (this.mode === 'scoop') this.mode = 'idle';
+      return;
     }
 
-    const wantScoop = input.isDown('KeyF') && !state.charging && state.snow < MAX_SNOW - 0.2;
-    state.scooping = wantScoop;
-    state.aiming = !!input.right && !!input.locked && !wantScoop;
+    this.mode = 'scoop';
+    this.scooping = true;
+    const rate = SCOOP_RATE * (this.nearMound ? 1.5 : 1) * (this.player.speed > 4 ? 0.7 : 1);
+    const added = this.inventory.addSnow(rate * dt);
+    this.scoopAccum += added;
 
-    this.player.charging = state.charging;
-    this.player.scooping = wantScoop;
-    this.player.aiming = state.aiming;
-
-    // Camera first so aiming uses fresh mouse input.
-    this.camera.update(dt, this.player.position, input, state.aiming);
-    this.player.update(dt, input, this.camera.yaw, this.world, this.camera.direction);
-
-    // Sculpting.
-    if (state.charging) {
-      state.charge = Math.min(1, state.charge + dt / CHARGE_TIME);
-      state.snow = Math.max(0, state.snow - dt * 26 * type.cost * (0.55 + state.charge));
-      this.player.setHeldSnowball((0.1 + 0.16 * state.charge) * type.radius, state.typeIndex);
-
-      const muzzle = this.aimFromMuzzle();
-      this.snowballs.updatePreview(muzzle, this._dir, state.charge, state.typeIndex, true);
-
-      if (state.snow <= 0) {
-        this.throwSnowball();
-        hud.toast('Снег закончился — набери ещё (F)', 1800);
-      } else if (input.leftReleased) {
-        this.throwSnowball();
-      }
-    } else {
-      this.snowballs.updatePreview(this._muzzle, this._dir, 0, 0, false);
-    }
-
-    // Scooping snow off the ground.
-    if (state.scooping) {
-      state.snow = Math.min(MAX_SNOW, state.snow + dt * (nearMound ? 118 : 56));
+    if (this.scoopAccum > 13) {
+      this.scoopAccum = 0;
       this.sfx.scoop();
-    } else if (!state.charging) {
-      state.snow = Math.min(MAX_SNOW, state.snow + dt * 1.5);
+      this._handPos.copyFrom(this.player.position);
+      this._handPos.y += 1.1;
+      this.fx.burst(this._handPos, 3, false);
     }
 
-    // Snow spraying off the mittens.
-    this.player.getMuzzle(this._muzzle);
-    this.fx.handSprayUpdate(this._muzzle, state.scooping || state.charging, state.scooping ? 130 : 40);
+    if (this.inventory.full) {
+      this.hud.toast('Полные руки снега — далеко с таким не уйти', 2000);
+    }
+  }
 
-    // Simulation.
-    this.targets.update(dt);
-    this.snowballs.update(dt);
-    this.fx.update(dt);
+  _isNearMound() {
+    if (!this.mounds || !this.mounds.length) return false;
+    const p = this.player.position;
+    for (const mound of this.mounds) {
+      const reach = Math.max(MOUND_RANGE, mound.radius + 1.2);
+      if ((mound.x - p.x) ** 2 + (mound.z - p.z) ** 2 < reach * reach) return true;
+    }
+    return false;
+  }
 
-    // HUD.
-    hud.setStats(state.score, state.hits, state.kills);
-    hud.setSnow(state.snow, state.scooping, nearMound);
-    hud.setAiming(state.aiming);
-    hud.setCharge(state.charge, state.charging, state.typeIndex);
+  // ------------------------------------------------------------------ packing
+
+  _updatePack(dt) {
+    const { input, inventory } = this;
+
+    if (this.mode !== 'pack' && input.leftPressed) {
+      if (inventory.canPack()) {
+        this.mode = 'pack';
+        this.charge = 0;
+        this.scooping = false;
+        this.sfx.pack();
+      } else {
+        this.hud.toast(
+          inventory.item
+            ? 'Мало снега — облепить нечем, зажми F'
+            : 'Снега мало — зажми F и нагреби',
+          1800,
+        );
+      }
+    }
+
+    if (this.mode !== 'pack') return;
+
+    const cap = inventory.maxCharge();
+    this.charge = Math.min(cap, this.charge + dt / PACK_TIME);
+
+    if (!input.left) {
+      const charge = this.charge;
+      this.mode = 'idle';
+      this.charge = 0;
+      if (charge > 0.05) this._throwPacked(charge);
+    }
+  }
+
+  _throwPacked(charge) {
+    const { inventory, snowballs, viewModel, sfx } = this;
+    if (!inventory.canPack()) return;
+
+    const kind = currentKind(inventory);
+    this._computeAim();
+    this._throwFrom.copyFrom(this._origin);
+
+    inventory.spend(inventory.cost(charge));
+    if (kind !== 'plain') {
+      inventory.takeItem();
+      this.hud.setItem(null);
+    }
+
+    snowballs.throwBall(this._throwFrom, this._aim, { kind, charge });
+    viewModel.playThrow();
+    sfx.whoosh(charge);
+    this.stats.throws++;
+    this._handPos.copyFrom(this._throwFrom);
+    this.fx.burst(this._handPos, Math.round(4 + charge * 6), charge > 0.6);
+  }
+
+  _updateLooseThrow() {
+    const { input, inventory } = this;
+    const rightClick = input.rightPressed && !input.fallback;
+    if (!input.wasPressed('KeyQ') && !rightClick) return;
+    if (this.mode === 'pack') return;
+
+    if (inventory.snow < LOOSE_SNOW + 1) {
+      this.hud.toast('Горсть снега — нужен снег в руках', 1600);
+      return;
+    }
+
+    this._computeAim();
+    this._throwFrom.copyFrom(this._origin);
+    inventory.spend(LOOSE_SNOW);
+    this.snowballs.throwBall(this._throwFrom, this._aim, {
+      kind: 'loose',
+      charge: 0.3,
+      spread: 0.055,
+    });
+    this.viewModel.playLoose();
+    this.sfx.whoosh(0.2);
+    this.stats.throws++;
+    this.stats.loose++;
+    this.hud.setTally(this.stats);
+    this._handPos.copyFrom(this._throwFrom);
+    this.fx.burst(this._handPos, 5, false);
+  }
+
+  // ------------------------------------------------------------------ items
+
+  _updatePickup(dt) {
+    const { inventory, supplies, input, hud } = this;
+    const handsFree = inventory.item === null;
+    const result = supplies.update(dt, this.player.position, handsFree, true);
+    if (result && result.taken) this._grantItem(result.taken);
+
+    const near = supplies.nearby;
+    if (!near) {
+      hud.setPrompt(null);
+      return;
+    }
+
+    if (!handsFree) {
+      hud.setPrompt('Руки заняты — слепи снежок с тем, что есть');
+      return;
+    }
+
+    const name = ITEM_NAMES[near.kind] || 'предмет';
+    hud.setPrompt(`E — взять ${name}`);
+    if (input.wasPressed('KeyE')) {
+      if (supplies.pick(near.kind)) this._grantItem(near.kind);
+    }
+  }
+
+  _grantItem(kind) {
+    this.inventory.setItem(kind);
+    if (kind === 'ice') this.stats.iceTaken++;
+    else this.stats.stoneTaken++;
+    this.sfx.respawn();
+    this.hud.setItem(kind);
+    this.hud.setTally(this.stats);
+    this.hud.toast(
+      kind === 'ice'
+        ? 'Осколок льда в руке — следующий снежок будет ледяным'
+        : 'Камешек в руке — облепи снегом, полетит быстрее',
+      2400,
+    );
+  }
+
+  // ------------------------------------------------------------------ aiming
+
+  _computeAim() {
+    const { cameraRig, viewModel } = this;
+    const eye = cameraRig.eye;
+    const dir = cameraRig.direction;
+
+    const hit = raycastTerrain(eye, dir, 130);
+    this._targetPoint.copyFrom(hit.point);
+
+    viewModel.getThrowOrigin(this._origin, dir);
+
+    this._aim.copyFrom(this._targetPoint).subtractInPlace(this._origin);
+    if (this._aim.lengthSquared() < 4) this._aim.copyFrom(dir);
+    this._aim.normalize();
+    return this._aim;
+  }
+
+  // ------------------------------------------------------------------ impacts
+
+  _onImpact(info) {
+    const { hud } = this;
+
+    if (info.type === 'slab' && info.collider && info.collider.ref) {
+      const slab = info.collider.ref;
+      const damage = Math.max(1, Math.round(info.damage / 20));
+      const result = this.supplies.hitSlab(slab, damage);
+      if (!result) return;
+      hud.hit();
+      this.sfx.hit(false);
+      this.fx.debrisBurst(info.position, 6, 3);
+      if (result.broken) {
+        this.stats.iceBroken++;
+        hud.setTally(this.stats);
+        hud.popup('лёд расколот');
+      }
+      return;
+    }
+
+    if (info.kind === 'loose') {
+      // Горсть снега не бьёт, а ослепляет: получателю — белая пелена.
+      this.fx.splat(info.position, 1.2);
+      this.fx.burst(info.position, 10, false);
+      hud.popup('снег в лицо');
+    }
+  }
+
+  // ------------------------------------------------------------------ hud
+
+  _updateHud(dt) {
+    const { hud, inventory } = this;
+
+    hud.setSnow(inventory.snow, inventory.balls, this.scooping, this.nearMound);
+    const label = this.mode === 'pack' ? packLabel(this.charge, currentKind(inventory)) : '';
+    hud.setCharge(this.charge, this.mode === 'pack', label);
+    hud.update(dt);
   }
 }
+
+function currentKind(inventory) {
+  return inventory.item || 'plain';
+}
+
+export { LOOSE_SNOW };

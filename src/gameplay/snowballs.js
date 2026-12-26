@@ -5,36 +5,60 @@ import {
   TrailMesh,
   Vector3,
 } from '@babylonjs/core';
-import { SNOWBALL_TYPES } from './snowballTypes.js';
+import {
+  SNOW_KINDS,
+  kindDamage,
+  kindRadius,
+  kindSpeed,
+} from './snowballKinds.js';
 import { PLAY_RADIUS, terrainHeight } from '../world/terrain.js';
 
-const GRAVITY = 22;
-const POOL_SIZE = 36;
+const POOL_SIZE = 40;
 const PREVIEW_DOTS = 34;
 
-function baseSpeed(charge) {
-  return 15 + 19 * charge;
-}
-
-function makeBallMaterial(scene, type, index) {
-  const mat = new StandardMaterial(`ballProjMat${index}`, scene);
-  mat.diffuseColor = Color3.FromHexString(type.color);
-  mat.emissiveColor = Color3.FromHexString(type.color).scale(type.ice ? 0.16 : 0.06);
-  mat.specularColor = new Color3(0.65, 0.75, 0.9);
-  mat.specularPower = type.ice ? 120 : 40;
+function makeBallMaterial(scene, kind, index) {
+  const def = SNOW_KINDS[kind];
+  const mat = new StandardMaterial(`ballProjMat${kind}${index}`, scene);
+  mat.diffuseColor = Color3.FromHexString(def.color);
+  mat.emissiveColor = Color3.FromHexString(def.glow).scale(kind === 'ice' ? 0.22 : 0.08);
+  mat.specularColor = new Color3(0.7, 0.8, 0.95);
+  mat.specularPower = kind === 'ice' ? 130 : kind === 'stone' ? 46 : 40;
+  if (kind === 'stone') mat.diffuseColor = Color3.FromHexString('#6f767e');
+  if (kind === 'loose') mat.alpha = 0.92;
   return mat;
 }
 
+function makeTrailMaterial(scene, kind) {
+  const def = SNOW_KINDS[kind];
+  const mat = new StandardMaterial(`snowTrailMat_${kind}`, scene);
+  mat.diffuseColor = Color3.FromHexString(def.color);
+  mat.emissiveColor = Color3.FromHexString(def.glow).scale(kind === 'stone' ? 0.25 : 0.55);
+  mat.specularColor = new Color3(0, 0, 0);
+  mat.disableLighting = true;
+  mat.alpha = kind === 'stone' ? 0.22 : 0.32;
+  mat.backFaceCulling = false;
+  return mat;
+}
+
+/**
+ * Летящие снежки: пул мешей, трассы, столкновения со снегом, декором
+ * и ломаемыми глыбами льда.
+ */
 export class SnowballSystem {
-  constructor(scene, fx, sfx, world, targetField, onHit) {
+  constructor(scene, fx, sfx, options = {}) {
     this.scene = scene;
     this.fx = fx;
     this.sfx = sfx;
-    this.world = world;
-    this.targets = targetField;
-    this.onHit = onHit || (() => {});
+    /** (info) => void, info = { type, position, kind, charge, damage, blind, ref } */
+    this.onHit = options.onHit || (() => {});
+    this.world = options.world || { circles: [], boxes: [] };
 
-    this.materials = SNOWBALL_TYPES.map((type, i) => makeBallMaterial(scene, type, i));
+    this.materials = {};
+    this.trailMaterials = {};
+    for (const kind of Object.keys(SNOW_KINDS)) {
+      this.materials[kind] = makeBallMaterial(scene, kind, 0);
+      this.trailMaterials[kind] = makeTrailMaterial(scene, kind);
+    }
 
     this.pool = [];
     for (let i = 0; i < POOL_SIZE; i++) {
@@ -43,22 +67,15 @@ export class SnowballSystem {
         { radius: 0.5, subdivisions: 1, flat: true },
         scene,
       );
-      mesh.material = this.materials[0];
+      mesh.material = this.materials.plain;
       mesh.isPickable = false;
       mesh.setEnabled(false);
 
       let trail = null;
       try {
-        trail = new TrailMesh(`snowTrail_${i}`, mesh, scene, 0.18, 16, false);
+        trail = new TrailMesh(`snowTrail_${i}`, mesh, scene, 0.16, 16, false);
         trail.isPickable = false;
-        const trailMat = new StandardMaterial(`snowTrailMat${i}`, scene);
-        trailMat.diffuseColor = new Color3(0.95, 0.98, 1);
-        trailMat.emissiveColor = new Color3(0.6, 0.72, 0.86);
-        trailMat.specularColor = new Color3(0, 0, 0);
-        trailMat.disableLighting = true;
-        trailMat.alpha = 0.34;
-        trailMat.backFaceCulling = false;
-        trail.material = trailMat;
+        trail.material = this.trailMaterials.plain;
       } catch {
         trail = null;
       }
@@ -67,38 +84,42 @@ export class SnowballSystem {
         mesh,
         trail,
         active: false,
-        radius: 0.2,
+        kind: 'plain',
+        radius: 0.12,
         charge: 0,
-        type: null,
+        damage: 0,
+        blind: 0,
         vel: new Vector3(),
         life: 0,
         spin: new Vector3(),
       });
     }
 
-    // Trajectory preview dots.
-    this.previewDots = [];
-    const dotMat = new StandardMaterial('previewDotMat', scene);
+    this._buildPreview();
+    this._tmp = new Vector3();
+    this._tmp2 = new Vector3();
+    this._previewPrev = new Vector3();
+  }
+
+  _buildPreview() {
+    const dotMat = new StandardMaterial('previewDotMat', this.scene);
     dotMat.diffuseColor = new Color3(1, 1, 1);
     dotMat.emissiveColor = new Color3(0.85, 0.95, 1);
     dotMat.disableLighting = true;
-    dotMat.alpha = 0.6;
+    dotMat.alpha = 0.55;
     dotMat.backFaceCulling = false;
     dotMat.disableDepthWrite = true;
     this.previewMaterial = dotMat;
 
+    this.previewDots = [];
     for (let i = 0; i < PREVIEW_DOTS; i++) {
-      const dot = MeshBuilder.CreateSphere(`preview_${i}`, { diameter: 1, segments: 6 }, scene);
+      const dot = MeshBuilder.CreateSphere(`preview_${i}`, { diameter: 1, segments: 6 }, this.scene);
       dot.material = dotMat;
       dot.isPickable = false;
       dot.setEnabled(false);
       this.previewDots.push(dot);
     }
     this.previewVisible = false;
-
-    this._tmp = new Vector3();
-    this._tmp2 = new Vector3();
-    this._previewPrev = new Vector3();
   }
 
   _freeSlot() {
@@ -106,42 +127,72 @@ export class SnowballSystem {
     return this.pool[0];
   }
 
-  throwBall(origin, direction, charge, typeIndex) {
-    const type = SNOWBALL_TYPES[typeIndex];
-    const slot = this._freeSlot();
-    if (slot.trail && slot.active) slot.trail.stop();
+  /** Сколько снежков сейчас в воздухе — используется в тестах и HUD. */
+  get flying() {
+    return this.pool.filter((s) => s.active).length;
+  }
 
-    const radius = (0.1 + 0.16 * charge) * type.radius;
-    const speed = baseSpeed(charge) * type.speed;
+  /**
+   * @param {Vector3} origin точка броска (рукавица)
+   * @param {Vector3} direction нормализованное направление
+   * @param {{kind?: string, charge?: number, spread?: number}} opts
+   */
+  throwBall(origin, direction, opts = {}) {
+    const kind = SNOW_KINDS[opts.kind] ? opts.kind : 'plain';
+    const charge = Math.min(1, Math.max(0, opts.charge ?? 0));
+    const spread = opts.spread ?? 0;
+
+    const slot = this._freeSlot();
+    if (slot.trail && slot.active) {
+      try {
+        slot.trail.stop();
+      } catch {
+        /* cosmetic */
+      }
+    }
+
+    const radius = kindRadius(kind, charge);
+    const speed = kindSpeed(kind, charge);
+    const def = SNOW_KINDS[kind];
 
     slot.active = true;
-    slot.type = type;
-    slot.typeIndex = typeIndex;
+    slot.kind = kind;
     slot.charge = charge;
     slot.radius = radius;
-    slot.life = 6;
+    slot.damage = kindDamage(kind, charge);
+    slot.blind = def.blind;
+    slot.life = 7;
     slot.vel.copyFrom(direction);
+    if (spread > 0) {
+      slot.vel.x += (Math.random() - 0.5) * spread;
+      slot.vel.y += (Math.random() - 0.5) * spread * 0.5;
+      slot.vel.z += (Math.random() - 0.5) * spread;
+      slot.vel.normalize();
+    }
     slot.vel.scaleInPlace(speed);
-    slot.spin.set(Math.random() * 8, Math.random() * 8, Math.random() * 8);
+    slot.spin.set(Math.random() * 9, Math.random() * 9, Math.random() * 9);
 
-    slot.mesh.material = this.materials[typeIndex];
+    slot.mesh.material = this.materials[kind];
     slot.mesh.scaling.setAll(radius * 2);
     slot.mesh.position.copyFrom(origin);
     slot.mesh.rotation.set(0, 0, 0);
     slot.mesh.setEnabled(true);
 
     if (slot.trail) {
+      slot.trail.material = this.trailMaterials[kind];
       try {
         slot.trail.stop();
         slot.trail.start();
       } catch {
-        /* trail is cosmetic only */
+        /* cosmetic only */
       }
     }
     return slot;
   }
 
-  update(dt) {
+  update(dt, world = null, colliders = []) {
+    const area = world || this.world;
+
     for (const slot of this.pool) {
       if (!slot.active) continue;
       slot.life -= dt;
@@ -150,47 +201,50 @@ export class SnowballSystem {
         continue;
       }
 
+      const gravity = SNOW_KINDS[slot.kind].gravity;
       const speed = slot.vel.length();
-      const steps = Math.min(6, Math.max(2, Math.ceil((speed * dt) / 0.35)));
+      const steps = Math.min(8, Math.max(2, Math.ceil((speed * dt) / 0.32)));
       const stepDt = dt / steps;
-      const typeGravity = GRAVITY * slot.type.gravity;
       let impact = null;
 
       for (let s = 0; s < steps && !impact; s++) {
-        slot.vel.y -= typeGravity * stepDt;
+        slot.vel.y -= gravity * stepDt;
         slot.mesh.position.addInPlace(slot.vel.scale(stepDt));
-
         const pos = slot.mesh.position;
 
-        const hit = this.targets.hitTest(pos, slot.radius);
-        if (hit) {
-          const damage = (9 + 23 * slot.charge) * slot.type.damage;
-          const result = this.targets.applyHit(hit, damage, slot.charge);
-          this.onHit(result, slot);
-          impact = 'target';
-          break;
-        }
-
-        const ground = terrainHeight(pos.x, pos.z);
-        if (pos.y - slot.radius * 0.6 <= ground) {
-          pos.y = ground + slot.radius * 0.6;
-          impact = 'ground';
-          break;
-        }
-
-        for (const c of this.world.circles) {
-          if (pos.y - slot.radius > c.top) continue;
-          const dx = pos.x - c.x;
-          const dz = pos.z - c.z;
-          const reach = c.radius + slot.radius;
-          if (dx * dx + dz * dz <= reach * reach) {
-            impact = 'obstacle';
+        for (const col of colliders) {
+          if (col.ref && col.ref.alive === false) continue;
+          const dx = pos.x - col.x;
+          const dy = pos.y - col.y;
+          const dz = pos.z - col.z;
+          const reach = col.radius + slot.radius;
+          if (dx * dx + dy * dy + dz * dz <= reach * reach) {
+            impact = { type: 'slab', collider: col };
             break;
           }
         }
         if (impact) break;
 
-        for (const box of this.world.boxes) {
+        const ground = terrainHeight(pos.x, pos.z);
+        if (pos.y - slot.radius * 0.6 <= ground) {
+          pos.y = ground + slot.radius * 0.6;
+          impact = { type: 'ground' };
+          break;
+        }
+
+        for (const c of area.circles || []) {
+          if (pos.y - slot.radius > c.top) continue;
+          const dx = pos.x - c.x;
+          const dz = pos.z - c.z;
+          const reach = c.radius + slot.radius;
+          if (dx * dx + dz * dz <= reach * reach) {
+            impact = { type: 'obstacle' };
+            break;
+          }
+        }
+        if (impact) break;
+
+        for (const box of area.boxes || []) {
           if (pos.y - slot.radius > box.maxY || pos.y + slot.radius < box.minY) continue;
           if (
             pos.x + slot.radius > box.minX &&
@@ -198,12 +252,12 @@ export class SnowballSystem {
             pos.z + slot.radius > box.minZ &&
             pos.z - slot.radius < box.maxZ
           ) {
-            impact = 'obstacle';
+            impact = { type: 'obstacle' };
             break;
           }
         }
 
-        if (Math.hypot(pos.x, pos.z) > PLAY_RADIUS + 60) impact = 'out';
+        if (Math.hypot(pos.x, pos.z) > PLAY_RADIUS + 70) impact = { type: 'out' };
       }
 
       if (impact) {
@@ -218,23 +272,35 @@ export class SnowballSystem {
     }
   }
 
-  _resolveImpact(slot, kind) {
+  _resolveImpact(slot, impact) {
     const pos = slot.mesh.position;
-    const type = slot.type;
-    const charge = slot.charge;
-    const big = type.id === 'fluffy' || charge > 0.66;
+    const kind = slot.kind;
+    const def = SNOW_KINDS[kind];
+    const big = slot.charge > 0.66 || kind === 'stone';
+    const scale = 0.7 + slot.charge * 0.9;
 
-    if (kind === 'ground') {
-      this.fx.splat(pos, (0.7 + charge * 0.9) * (type.id === 'fluffy' ? 1.5 : 1));
-      this.fx.burst(pos, type.burst, big);
+    if (impact.type === 'ground') {
+      this.fx.splat(pos, scale * (kind === 'loose' ? 1.35 : 1));
+      this.fx.burst(pos, def.burst, big);
       if (big) this.fx.debrisBurst(pos, 6, 3.5);
       this.sfx.splat(slot.radius * 2);
-    } else if (kind === 'obstacle') {
-      this.fx.burst(pos, Math.round(type.burst * 0.8), false);
+    } else if (impact.type === 'obstacle') {
+      this.fx.burst(pos, Math.round(def.burst * 0.8), false);
       this.sfx.splat(slot.radius * 1.4);
-    } else if (kind === 'target') {
-      this.fx.debrisBurst(pos, Math.round(type.burst * 0.35), 3);
+    } else if (impact.type === 'slab') {
+      this.fx.burst(pos, Math.round(def.burst * 1.2), false);
+      this.fx.debrisBurst(pos, 5, 3);
     }
+
+    this.onHit({
+      type: impact.type,
+      position: pos.clone(),
+      collider: impact.collider || null,
+      kind,
+      charge: slot.charge,
+      damage: slot.damage,
+      blind: slot.blind,
+    });
   }
 
   _deactivate(slot) {
@@ -249,7 +315,7 @@ export class SnowballSystem {
     }
   }
 
-  updatePreview(origin, direction, charge, typeIndex, visible) {
+  updatePreview(origin, direction, kind = 'plain', charge = 0, visible = true) {
     if (!visible) {
       if (this.previewVisible) {
         for (const dot of this.previewDots) dot.setEnabled(false);
@@ -259,9 +325,9 @@ export class SnowballSystem {
     }
     this.previewVisible = true;
 
-    const type = SNOWBALL_TYPES[typeIndex];
-    const speed = baseSpeed(charge) * type.speed;
-    const gravity = GRAVITY * type.gravity;
+    const def = SNOW_KINDS[kind] || SNOW_KINDS.plain;
+    const speed = kindSpeed(kind, charge);
+    const gravity = def.gravity;
 
     const pos = this._tmp.copyFrom(origin);
     const prev = this._previewPrev.copyFrom(origin);
@@ -269,14 +335,8 @@ export class SnowballSystem {
     vel.scaleInPlace(speed);
 
     let shown = 0;
-    const step = 0.055;
+    const step = 0.05;
     const sub = 3;
-    const placeDot = (index) => {
-      const dot = this.previewDots[shown++];
-      dot.setEnabled(true);
-      dot.position.copyFrom(pos);
-      dot.scaling.setAll(0.115 - (index / PREVIEW_DOTS) * 0.055);
-    };
 
     for (let i = 0; i < PREVIEW_DOTS; i++) {
       prev.copyFrom(pos);
@@ -287,25 +347,30 @@ export class SnowballSystem {
 
       const groundY = terrainHeight(pos.x, pos.z) + 0.06;
       if (pos.y <= groundY) {
-        // Show where the snowball is going to hit the snow.
         const span = Math.max(0.0001, prev.y - pos.y);
         const t = Math.min(1, Math.max(0, (prev.y - groundY) / span));
         pos.copyFrom(Vector3.Lerp(prev, pos, t));
         pos.y = groundY;
-        if (shown < PREVIEW_DOTS) placeDot(i);
+        if (shown < PREVIEW_DOTS) this._placeDot(shown++, i);
         break;
       }
-      if (i < 2) continue;
-      if (shown < PREVIEW_DOTS) placeDot(i);
+      if (i >= 2 && shown < PREVIEW_DOTS) this._placeDot(shown++, i);
     }
 
     for (let i = shown; i < PREVIEW_DOTS; i++) this.previewDots[i].setEnabled(false);
+  }
+
+  _placeDot(index, stepIndex) {
+    const dot = this.previewDots[index];
+    dot.setEnabled(true);
+    dot.position.copyFrom(this._tmp);
+    dot.scaling.setAll(0.11 - (stepIndex / PREVIEW_DOTS) * 0.055);
   }
 
   reset() {
     for (const slot of this.pool) {
       if (slot.active) this._deactivate(slot);
     }
-    this.updatePreview(Vector3.Zero(), Vector3.Zero(), 0, 0, false);
+    this.updatePreview(Vector3.Zero(), Vector3.Zero(), 'plain', 0, false);
   }
 }

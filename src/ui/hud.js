@@ -1,146 +1,163 @@
-import { SNOWBALL_TYPES } from '../gameplay/snowballTypes.js';
+import { SNOW_KINDS } from '../gameplay/snowballKinds.js';
 
-const SIZE_NAMES = [
-  { limit: 0.34, name: 'Малыш' },
-  { limit: 0.68, name: 'Средний' },
-  { limit: 1.01, name: 'Снежный ком' },
-];
+const ITEM_UI = {
+  ice: { name: 'Осколок льда', hint: 'ЛКМ — облепить снежок' },
+  stone: { name: 'Камешек', hint: 'ЛКМ — облепить снегом' },
+};
 
-function sizeName(charge) {
-  for (const size of SIZE_NAMES) {
-    if (charge < size.limit) return size.name;
-  }
-  return SIZE_NAMES[SIZE_NAMES.length - 1].name;
+function el(id) {
+  return typeof document === 'undefined' ? null : document.getElementById(id);
 }
 
+/**
+ * HUD: снег в руках (с перегрузом), предмет в руке, прицел с зарядом,
+ * подсказки и попадания. Никакого выбора типов снежков — он не нужен.
+ */
 export class Hud {
   constructor() {
-    this.root = document.getElementById('hud');
-    this.crosshair = document.getElementById('crosshair');
-    this.hitmark = document.getElementById('hitmark');
-    this.chargeLabel = document.getElementById('chargeLabel');
-    this.popups = document.getElementById('popups');
-    this.snowFill = document.getElementById('snowFill');
-    this.snowValue = document.getElementById('snowValue');
-    this.snowHint = document.getElementById('snowHint');
-    this.supplyPanel = this.snowFill.closest('.supply-panel');
-    this.statScore = document.getElementById('statScore');
-    this.statHits = document.getElementById('statHits');
-    this.statKills = document.getElementById('statKills');
-    this.toastEl = document.getElementById('toast');
-    this.lockHint = document.getElementById('lockHint');
-    this.chipsEl = document.getElementById('typeChips');
+    this.root = el('hud');
+    this.crosshair = el('crosshair');
+    this.hitmark = el('hitmark');
+    this.chargeLabel = el('chargeLabel');
+    this.popups = el('popups');
+
+    this.snowFill = el('snowFill');
+    this.snowValue = el('snowValue');
+    this.ballCount = el('ballCount');
+    this.loadMark = el('loadMark');
+    this.snowHint = el('snowHint');
+    this.handsPanel = this.snowFill ? this.snowFill.closest('.panel') : null;
+
+    this.itemSlot = el('itemSlot');
+    this.itemIcon = el('itemIcon');
+    this.itemName = el('itemName');
+    this.itemHint = el('itemHint');
+
+    this.tallyIce = el('tallyIce');
+    this.tallyStone = el('tallyStone');
+    this.tallyLoose = el('tallyLoose');
+
+    this.promptEl = el('prompt');
+    this.toastEl = el('toast');
+    this.lockHint = el('lockHint');
 
     this._toastTimer = 0;
     this._lastSnow = -1;
+    this._lastBalls = -1;
     this._lastCharge = -1;
-    this._lastType = -1;
-    this._stats = { score: -1, hits: -1, kills: -1 };
-
-    this.buildChips();
-  }
-
-  buildChips() {
-    this.chipsEl.innerHTML = '';
-    this.chipEls = SNOWBALL_TYPES.map((type, index) => {
-      const chip = document.createElement('div');
-      chip.className = 'chip';
-      chip.innerHTML = `
-        <span class="chip-ball" style="background:${type.color}; box-shadow: inset -2px -2px 4px rgba(30,60,90,.45), 0 0 12px ${type.chip}88;"></span>
-        <span class="chip-name">${type.name}</span>
-        <span class="chip-desc">${type.desc}</span>
-      `;
-      this.chipsEl.appendChild(chip);
-      return chip;
-    });
+    this._lastPrompt = null;
+    this._lastItem = 'undefined';
   }
 
   show() {
-    this.root.classList.remove('hidden');
+    this.root?.classList.remove('hidden');
   }
 
   hide() {
-    this.root.classList.add('hidden');
+    this.root?.classList.add('hidden');
   }
 
-  setStats(score, hits, kills) {
-    if (this._stats.score !== score) {
-      this.statScore.textContent = score;
-      this._stats.score = score;
-    }
-    if (this._stats.hits !== hits) {
-      this.statHits.textContent = hits;
-      this._stats.hits = hits;
-    }
-    if (this._stats.kills !== kills) {
-      this.statKills.textContent = kills;
-      this._stats.kills = kills;
-    }
-  }
-
-  setSnow(value, scooping, nearMound) {
-    const rounded = Math.round(value);
-    if (rounded !== this._lastSnow) {
-      this.snowFill.style.width = `${Math.max(0, Math.min(100, value))}%`;
-      this.snowValue.textContent = rounded;
-      this.supplyPanel.classList.toggle('low', value < 24);
+  setSnow(snow, balls, scooping, nearMound) {
+    const rounded = Math.round(snow);
+    if (this.snowFill && rounded !== this._lastSnow) {
+      this.snowFill.style.width = `${Math.max(0, Math.min(100, snow))}%`;
+      if (this.snowValue) this.snowValue.textContent = rounded;
+      this.handsPanel?.classList.toggle('low', snow < 14);
       this._lastSnow = rounded;
     }
 
-    let hint;
-    let active = false;
-    if (scooping) {
-      hint = nearMound ? 'Набираю снег из кучи — быстрее!' : 'Набираю снег…';
-      active = true;
-    } else if (value < 12) {
-      hint = 'Снега нет — зажми F и нагреби';
-    } else if (value > 97) {
-      hint = 'Снега полные руки';
-    } else {
-      hint = 'Зажми F — набрать снега';
+    if (this.ballCount && balls !== this._lastBalls) {
+      this.ballCount.textContent = `снежков: ${balls}`;
+      this._lastBalls = balls;
     }
-    if (this.snowHint.textContent !== hint) this.snowHint.textContent = hint;
-    this.snowHint.classList.toggle('active', active);
+
+    if (this.loadMark) {
+      const load = snow / 100;
+      const heavy = load > 0.66;
+      const text =
+        load < 0.02 ? 'руки пусты' : heavy ? 'тяжело идти' : load > 0.34 ? 'ноша ощутимая' : 'ноша лёгкая';
+      if (this.loadMark.textContent !== text) {
+        this.loadMark.textContent = text;
+        this.loadMark.classList.toggle('heavy', heavy);
+      }
+    }
+
+    if (this.snowHint) {
+      let hint;
+      if (scooping) {
+        hint = nearMound ? 'Нагребаю из сугроба — быстрее!' : 'Нагребаю снег…';
+      } else if (snow < 14) {
+        hint = 'Снега нет — зажми F и нагреби';
+      } else if (snow > 97) {
+        hint = 'Полные руки снега — носить тяжело';
+      } else {
+        hint = 'ЛКМ — лепить снежок · Q — горсть в лицо';
+      }
+      if (this.snowHint.textContent !== hint) this.snowHint.textContent = hint;
+      this.snowHint.classList.toggle('active', scooping);
+    }
   }
 
-  setType(index) {
-    if (index === this._lastType) return;
-    this._lastType = index;
-    this.chipEls.forEach((chip, i) => chip.classList.toggle('active', i === index));
-  }
-
-  setAiming(aiming) {
-    this.crosshair.classList.toggle('aiming', aiming);
-  }
-
-  setCharge(charge, charging, typeIndex) {
-    this.crosshair.classList.toggle('charging', charging);
-    if (!charging) {
+  setCharge(charge, packing, label) {
+    if (this.crosshair) this.crosshair.classList.toggle('charging', packing);
+    if (!packing) {
       if (this._lastCharge !== -1) {
-        this.crosshair.style.setProperty('--p', '0%');
+        this.crosshair?.style.setProperty('--p', '0%');
         this._lastCharge = -1;
-        this.chargeLabel.textContent = '';
+        if (this.chargeLabel) this.chargeLabel.textContent = '';
       }
       return;
     }
     const pct = Math.round(charge * 100);
     if (pct !== this._lastCharge) {
-      this.crosshair.style.setProperty('--p', `${pct}%`);
+      this.crosshair?.style.setProperty('--p', `${pct}%`);
       this._lastCharge = pct;
-      this.chargeLabel.textContent = `${sizeName(charge)} · ${SNOWBALL_TYPES[typeIndex].name} · ${pct}%`;
+      if (this.chargeLabel) this.chargeLabel.textContent = label || `${pct}%`;
     }
   }
 
-  hit(points, { killed = false, headshot = false } = {}) {
+  setItem(kind) {
+    if (kind === this._lastItem) return;
+    this._lastItem = kind;
+    const has = kind === 'ice' || kind === 'stone';
+    this.itemSlot?.classList.toggle('has-item', has);
+    this.itemIcon?.classList.remove('ice', 'stone');
+    if (has) this.itemIcon?.classList.add(kind);
+
+    const ui = ITEM_UI[kind];
+    if (this.itemName) this.itemName.textContent = ui ? ui.name : 'Руки пусты';
+    if (this.itemHint) this.itemHint.textContent = ui ? ui.hint : 'Найди глыбу льда или камешек';
+  }
+
+  setPrompt(text) {
+    if (!this.promptEl) return;
+    if (text === this._lastPrompt) return;
+    this._lastPrompt = text;
+    if (text) {
+      this.promptEl.textContent = text;
+      this.promptEl.classList.remove('hidden');
+    } else {
+      this.promptEl.classList.add('hidden');
+    }
+  }
+
+  setTally(stats) {
+    if (this.tallyIce) this.tallyIce.textContent = stats.iceTaken ?? 0;
+    if (this.tallyStone) this.tallyStone.textContent = stats.stoneTaken ?? 0;
+    if (this.tallyLoose) this.tallyLoose.textContent = stats.loose ?? 0;
+  }
+
+  hit() {
+    if (!this.hitmark) return;
     this.hitmark.classList.remove('show');
     void this.hitmark.offsetWidth;
     this.hitmark.classList.add('show');
+  }
 
+  popup(text, tone = '') {
+    if (!this.popups) return;
     const popup = document.createElement('div');
-    popup.className = `popup${killed ? ' kill' : ''}`;
-    let text = `+${points}`;
-    if (killed) text = `✹ +${points}`;
-    else if (headshot) text = `В голову! +${points}`;
+    popup.className = `popup ${tone}`.trim();
     popup.textContent = text;
     popup.style.marginLeft = `${(Math.random() - 0.5) * 90}px`;
     popup.style.marginTop = `${-30 - Math.random() * 30}px`;
@@ -149,6 +166,7 @@ export class Hud {
   }
 
   toast(text, duration = 1700) {
+    if (!this.toastEl) return;
     this.toastEl.textContent = text;
     this.toastEl.classList.add('show');
     this._toastTimer = duration / 1000;
@@ -157,17 +175,26 @@ export class Hud {
   update(dt) {
     if (this._toastTimer > 0) {
       this._toastTimer -= dt;
-      if (this._toastTimer <= 0) this.toastEl.classList.remove('show');
+      if (this._toastTimer <= 0) this.toastEl?.classList.remove('show');
     }
   }
 
   showLockHint(show) {
-    this.lockHint.classList.toggle('hidden', !show);
+    this.lockHint?.classList.toggle('hidden', !show);
   }
 
-  setPauseStats(score, hits, kills) {
-    document.getElementById('pauseScore').textContent = score;
-    document.getElementById('pauseHits').textContent = hits;
-    document.getElementById('pauseKills').textContent = kills;
+  setPauseStats(stats) {
+    const set = (id, value) => {
+      const node = el(id);
+      if (node) node.textContent = value;
+    };
+    set('pauseIce', stats.iceBroken ?? 0);
+    set('pauseStone', stats.stoneTaken ?? 0);
+    set('pauseThrows', stats.throws ?? 0);
+  }
+
+  /** Название снежка, который сейчас в руках — для отладки и тестов. */
+  describeKind(kind) {
+    return (SNOW_KINDS[kind] || SNOW_KINDS.plain).name;
   }
 }

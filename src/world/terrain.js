@@ -16,6 +16,43 @@ export const WORLD_HALF = WORLD_SIZE / 2;
 export const PLAY_RADIUS = 152;
 
 /**
+ * March a ray against the snow surface. Used for aiming: the crosshair points
+ * into the snow, the snowball is then launched from the hands to that spot.
+ */
+export function raycastTerrain(origin, direction, maxDist = 120, step = 0.65) {
+  const surfaceAt = (t) => {
+    const x = origin.x + direction.x * t;
+    const y = origin.y + direction.y * t;
+    const z = origin.z + direction.z * t;
+    return { x, y, z, above: y - terrainHeight(x, z) };
+  };
+
+  if (surfaceAt(0).above <= 0) {
+    return { hit: true, dist: 0, point: new Vector3(origin.x, origin.y, origin.z) };
+  }
+
+  let prevT = 0;
+  for (let t = step; t <= maxDist; t += step) {
+    if (surfaceAt(t).above <= 0) {
+      let lo = prevT;
+      let hi = t;
+      for (let i = 0; i < 14; i++) {
+        const mid = (lo + hi) * 0.5;
+        if (surfaceAt(mid).above <= 0) hi = mid;
+        else lo = mid;
+      }
+      const hitT = (lo + hi) * 0.5;
+      const s = surfaceAt(hitT);
+      return { hit: true, dist: hitT, point: new Vector3(s.x, s.y, s.z) };
+    }
+    prevT = t;
+  }
+
+  const far = surfaceAt(maxDist);
+  return { hit: false, dist: maxDist, point: new Vector3(far.x, far.y, far.z) };
+}
+
+/**
  * Analytic terrain height. The very same function drives the visual mesh,
  * the walking physics, object scattering and projectile collisions, so
  * nothing ever floats or sinks.

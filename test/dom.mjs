@@ -20,67 +20,125 @@ function check(name, ok, detail = '') {
 }
 
 // Element ids referenced by src/main.js
-const mainIds = [
-  'game',
-  'menu',
-  'pause',
-  'loading',
-  'startBtn',
-  'resumeBtn',
-  'restartBtn',
-  'hud',
-];
+const mainIds = ['game', 'menu', 'pause', 'loading', 'startBtn', 'resumeBtn', 'restartBtn', 'hud'];
 for (const id of mainIds) {
   check(`#${id} exists`, !!document.getElementById(id));
 }
 
+// Element ids the HUD binds to.
+const hudIds = [
+  'crosshair',
+  'hitmark',
+  'chargeLabel',
+  'popups',
+  'snowFill',
+  'snowValue',
+  'ballCount',
+  'loadMark',
+  'snowHint',
+  'itemSlot',
+  'itemIcon',
+  'itemName',
+  'itemHint',
+  'tallyIce',
+  'tallyStone',
+  'tallyLoose',
+  'prompt',
+  'toast',
+  'lockHint',
+  'pauseIce',
+  'pauseStone',
+  'pauseThrows',
+];
+for (const id of hudIds) {
+  check(`#${id} exists`, !!document.getElementById(id));
+}
+
+// The old snowball-type picker UI is gone for good.
+check('snowball type chips removed', !document.getElementById('typeChips'));
+check('scoreboard removed', !document.getElementById('statScore')
+  && !document.getElementById('statKills'));
+check('menu mentions first-person play', /первого лица|первый/i.test(
+  document.getElementById('menu').textContent));
+check('menu explains packing snow', /F/.test(document.getElementById('menu').textContent));
+
 const { Hud } = await import('../src/ui/hud.js');
 const { Input } = await import('../src/core/input.js');
-const { SNOWBALL_TYPES } = await import('../src/gameplay/snowballTypes.js');
+const { SNOW_KINDS, packLabel } = await import('../src/gameplay/snowballKinds.js');
 
 const hud = new Hud();
-check('hud builds a chip per snowball type', hud.chipEls.length === SNOWBALL_TYPES.length,
-  `${hud.chipEls.length} chips`);
-
 hud.show();
 check('hud.show reveals the HUD', !hud.root.classList.contains('hidden'));
 hud.hide();
 check('hud.hide hides the HUD', hud.root.classList.contains('hidden'));
+hud.show();
 
-hud.setStats(120, 4, 2);
-check('stats render', document.getElementById('statScore').textContent === '120'
-  && document.getElementById('statHits').textContent === '4'
-  && document.getElementById('statKills').textContent === '2');
-
-hud.setSnow(42.4, false, false);
-check('snow bar width tracks reserve', hud.snowFill.style.width.startsWith('42'),
+hud.setSnow(42.4, 2, false, false);
+check('snow bar width tracks the hands', hud.snowFill.style.width.startsWith('42'),
   hud.snowFill.style.width);
 check('snow counter renders', document.getElementById('snowValue').textContent === '42');
+check('snowball estimate renders',
+  document.getElementById('ballCount').textContent.includes('2'),
+  document.getElementById('ballCount').textContent);
 
-hud.setSnow(5, true, true);
-check('low snow marks the panel', hud.supplyPanel.classList.contains('low'));
-check('scoop hint changes', hud.snowHint.textContent.includes('кучи'), hud.snowHint.textContent);
+hud.setSnow(20, 1, false, false);
+check('light load label', document.getElementById('loadMark').textContent === 'ноша лёгкая',
+  document.getElementById('loadMark').textContent);
+hud.setSnow(42, 2, false, false);
+check('mid load label', document.getElementById('loadMark').textContent === 'ноша ощутимая',
+  document.getElementById('loadMark').textContent);
 
-hud.setCharge(0.5, true, 1);
+hud.setSnow(90, 5, false, false);
+check('heavy load is flagged', document.getElementById('loadMark').classList.contains('heavy')
+  && document.getElementById('loadMark').textContent === 'тяжело идти');
+
+hud.setSnow(6, 0, true, true);
+check('low snow marks the panel', hud.handsPanel.classList.contains('low'));
+check('mound scoop hint', hud.snowHint.textContent.includes('сугроб'), hud.snowHint.textContent);
+hud.setSnow(6, 0, true, false);
+check('plain scoop hint', hud.snowHint.textContent.includes('Нагребаю снег'));
+hud.setSnow(0, 0, false, false);
+check('empty hands hint', hud.snowHint.textContent.includes('зажми F'), hud.snowHint.textContent);
+
+hud.setCharge(0.5, true, packLabel(0.5, 'ice'));
 check('charge ring appears', hud.crosshair.classList.contains('charging'));
 check('charge ring sets --p', hud.crosshair.style.getPropertyValue('--p') === '50%',
   hud.crosshair.style.getPropertyValue('--p'));
 check('charge label describes the snowball',
-  hud.chargeLabel.textContent.includes('Средний')
-  && hud.chargeLabel.textContent.includes(SNOWBALL_TYPES[1].name),
+  hud.chargeLabel.textContent.includes('плотный')
+  && hud.chargeLabel.textContent.includes(SNOW_KINDS.ice.short),
   hud.chargeLabel.textContent);
-hud.setCharge(0, false, 1);
+hud.setCharge(0, false, '');
 check('charge ring hides', !hud.crosshair.classList.contains('charging')
   && hud.crosshair.style.getPropertyValue('--p') === '0%');
 
-hud.setType(2);
-check('active type chip highlighted', hud.chipEls[2].classList.contains('active')
-  && !hud.chipEls[0].classList.contains('active'));
+hud.setItem('ice');
+check('ice shows in the item slot', hud.itemSlot.classList.contains('has-item')
+  && document.getElementById('itemName').textContent === 'Осколок льда'
+  && hud.itemIcon.classList.contains('ice'));
+hud.setItem('stone');
+check('stone replaces ice', hud.itemIcon.classList.contains('stone')
+  && !hud.itemIcon.classList.contains('ice')
+  && document.getElementById('itemName').textContent === 'Камешек');
+hud.setItem(null);
+check('empty hands reset the slot', !hud.itemSlot.classList.contains('has-item')
+  && document.getElementById('itemName').textContent === 'Руки пусты');
 
-hud.hit(45, { killed: true });
+hud.setPrompt('E — взять осколок льда');
+check('pickup prompt shows', !hud.promptEl.classList.contains('hidden')
+  && hud.promptEl.textContent.includes('E'));
+hud.setPrompt(null);
+check('pickup prompt hides', hud.promptEl.classList.contains('hidden'));
+
+hud.setTally({ iceTaken: 3, stoneTaken: 2, loose: 7 });
+check('tally counts loot', document.getElementById('tallyIce').textContent === '3'
+  && document.getElementById('tallyStone').textContent === '2'
+  && document.getElementById('tallyLoose').textContent === '7');
+
+hud.popup('лёд расколот');
 const popup = hud.popups.querySelector('.popup');
-check('hit creates a popup', !!popup, popup?.textContent);
-check('kill popup styled', popup.classList.contains('kill'));
+check('popup is created', popup?.textContent === 'лёд расколот');
+hud.hit();
 check('hit marker flashes', hud.hitmark.classList.contains('show'));
 
 hud.toast('Тест');
@@ -88,8 +146,15 @@ check('toast shows text', hud.toastEl.textContent === 'Тест' && hud.toastEl.
 hud.update(2.0);
 check('toast disappears', !hud.toastEl.classList.contains('show'));
 
-hud.setPauseStats(10, 3, 1);
-check('pause stats render', document.getElementById('pauseScore').textContent === '10');
+hud.setPauseStats({ iceBroken: 4, stoneTaken: 2, throws: 9 });
+check('pause stats render',
+  document.getElementById('pauseIce').textContent === '4'
+  && document.getElementById('pauseThrows').textContent === '9');
+
+hud.showLockHint(true);
+check('lock hint toggles', !hud.lockHint.classList.contains('hidden'));
+hud.showLockHint(false);
+check('lock hint hides', hud.lockHint.classList.contains('hidden'));
 
 // ---------------------------------------------------------------------------
 // Input
@@ -108,6 +173,10 @@ input.endFrame();
 check('pressed flags cleared per frame', !input.wasPressed('KeyW'));
 key('keyup', 'KeyW');
 check('keyup tracked', !input.isDown('KeyW'));
+
+key('keydown', 'KeyF');
+check('gather key tracked', input.isDown('KeyF'));
+key('keyup', 'KeyF');
 
 const down = new window.MouseEvent('mousedown', { button: 0, bubbles: true });
 canvas.dispatchEvent(down);
