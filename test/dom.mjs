@@ -57,6 +57,9 @@ const hudIds = [
   'targetNote',
   'hurt',
   'blind',
+  'botMarker',
+  'botMarkerDist',
+  'errorBanner',
   'prompt',
   'toast',
   'lockHint',
@@ -77,6 +80,10 @@ check('menu mentions first-person play', /первого лица|первый/i
 check('menu explains packing snow', /F/.test(document.getElementById('menu').textContent));
 check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
 check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
+check('menu mentions the summon key', /<kbd>B<\/kbd>/.test(document.getElementById('menu').innerHTML));
+check('page carries a build stamp', /сборка\s*9/i.test(document.body.textContent));
+check('bot marker starts hidden', document.getElementById('botMarker').classList.contains('hidden'));
+check('error banner starts hidden', document.getElementById('errorBanner').classList.contains('hidden'));
 check('menu introduces the test bot', /снеговик-боец/i.test(document.getElementById('menu').textContent));
 check('menu warns about ice damage', /ледяной/i.test(document.getElementById('menu').textContent));
 

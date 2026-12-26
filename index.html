@@ -20,6 +20,7 @@
       <canvas id="game" tabindex="0" aria-label="Игровое поле"></canvas>
       <div id="vignette"></div>
       <div id="frost"></div>
+      <div id="errorBanner" class="error-banner hidden"></div>
       <div id="hurt"></div>
       <div id="blind"></div>
 
@@ -29,7 +30,7 @@
             <span class="brand-flake">❄</span>
             <span class="brand-text">
               <strong>СНЕЖНАЯ ВОЙНУШКА</strong>
-              <small>Первый взгляд из-под шапки</small>
+              <small>Первый взгляд из-под шапки · сборка 9</small>
             </span>
           </div>
           <div class="tally">
@@ -58,6 +59,11 @@
           <div class="charge-label" id="chargeLabel"></div>
         </div>
         <div id="popups" class="popups"></div>
+
+        <div id="botMarker" class="bot-marker hidden">
+          <i class="bot-marker-ring"></i>
+          <span class="bot-marker-label">СНЕГОВИК · <b id="botMarkerDist">0 м</b></span>
+        </div>
 
         <div id="target" class="target hidden">
           <div class="target-head">
@@ -108,6 +114,7 @@
             <div class="ctrl"><kbd>ЛКМ</kbd><span>лепить / замах и бросок</span></div>
             <div class="ctrl"><kbd>F</kbd><span>набрать снег</span></div>
             <div class="ctrl"><kbd>V</kbd><span>пинок по льду</span></div>
+            <div class="ctrl"><kbd>B</kbd><span>позвать снеговика</span></div>
             <div class="ctrl"><kbd>Q</kbd><span>снег в лицо</span></div>
             <div class="ctrl"><kbd>E</kbd><span>подобрать</span></div>
             <div class="ctrl"><kbd>M</kbd><span>звук</span></div>
@@ -148,13 +155,14 @@
             <div><kbd>ЛКМ</kbd> (зажать/отпустить) — слепить снежок</div>
             <div><kbd>ЛКМ</kbd> ещё раз (зажать) — замах, дольше = быстрее</div>
             <div><kbd>V</kbd> — пинок по глыбе льда</div>
+            <div><kbd>B</kbd> — поставить снеговика перед собой</div>
             <div><kbd>Q</kbd> / <kbd>ПКМ</kbd> — горсть снега в лицо</div>
             <div><kbd>E</kbd> — подобрать лёд или камешек</div>
             <div><kbd>M</kbd> — звук</div>
             <div><kbd>Esc</kbd> — пауза</div>
           </div>
           <button id="startBtn" class="cta">В БОЙ <span>→</span></button>
-          <div class="menu-foot">1 игрок против 1 бота · карта 340 × 340 м · лёд и камни на снегу</div>
+          <div class="menu-foot">сборка 9 · 1 игрок против 1 бота · карта 340 × 340 м · лёд и камни на снегу</div>
         </div>
       </div>
 

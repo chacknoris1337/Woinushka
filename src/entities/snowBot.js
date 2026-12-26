@@ -145,6 +145,36 @@ export class SnowBot {
     this._placeAtSpawn();
   }
 
+  /**
+   * Поставить снеговика прямо перед игроком (клавиша B) — чтобы точно найти.
+   * Мёртвого не воскрешает: он сам вернётся.
+   */
+  summon(from, yaw, distance = 2.6) {
+    const x = from.x + Math.sin(yaw) * distance;
+    const z = from.z + Math.cos(yaw) * distance;
+    this.controller.spawn(x, z);
+    this.controller._resolveCollisions(this.world);
+    this.controller.position.y = terrainHeight(
+      this.controller.position.x,
+      this.controller.position.z,
+    );
+    this.yaw = yaw + Math.PI;
+    this.yawGoal = this.yaw;
+    this.goal = null;
+    this.greet(this.health.alive ? 5 : 0);
+    this._animate(1 / 60);
+    return {
+      alive: this.health.alive,
+      hp: Math.round(this.health.hp),
+      meshes: this.meshes.length,
+      distance: Math.hypot(this.position.x - from.x, this.position.z - from.z),
+      x: this.position.x,
+      y: this.position.y,
+      z: this.position.z,
+      respawnT: this.respawnT,
+    };
+  }
+
   /** Поздороваться: постоять перед игроком, помахать и только потом играть. */
   greet(seconds = 3.4) {
     this.greetT = Math.max(0, seconds);

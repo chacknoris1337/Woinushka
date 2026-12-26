@@ -224,6 +224,7 @@ export class GameSession {
       this._updateLooseThrow();
       this._updateKick(dt);
       this._updatePickup(dt);
+      this._updateSummon();
     }
 
     this.viewModel.sync({
@@ -587,6 +588,28 @@ export class GameSession {
         ref: this.health,
       },
     ];
+  }
+
+  /** B — поставить снеговика прямо перед собой и показать, что он существует. */
+  _updateSummon() {
+    if (!this.input.wasPressed('KeyB')) return;
+    if (!this.bot) {
+      this.hud.toast('Бота нет на этой карте', 2000);
+      return;
+    }
+    const info = this.bot.summon(this.player.position, this.cameraRig.yaw, 2.6);
+    if (!info.alive) {
+      this.hud.toast(
+        `Снеговик рассыпан, вернётся через ${Math.max(0, info.respawnT).toFixed(1)} с`,
+        2200,
+      );
+      return;
+    }
+    this.hud.popup('снеговик здесь');
+    this.hud.toast(
+      `Снеговик перед тобой: ${info.meshes} деталей, ${info.hp} HP, ${info.distance.toFixed(1)} м`,
+      3000,
+    );
   }
 
   /** Состояние бота для HUD: HP, дистанция, куда он от тебя и виден ли. */
