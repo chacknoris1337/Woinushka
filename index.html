@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1623" />
+    <title>Снежная войнушка — тестовая карта</title>
+    <meta name="description" content="3D-прототип снежной войнушки на Babylon.js: лепи снежки, заряжай бросок и разноси снеговиков." />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230e2036'/%3E%3Ctext x='32' y='45' font-size='40' text-anchor='middle' fill='%23cfeaff'%3E%E2%9D%84%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game" tabindex="0" aria-label="Игровое поле"></canvas>
+      <div id="vignette"></div>
+      <div id="frost"></div>
+
+      <div id="hud" class="hidden">
+        <header class="hud-top">
+          <div class="brand">
+            <span class="brand-flake">❄</span>
+            <span class="brand-text">
+              <strong>СНЕЖНАЯ ВОЙНУШКА</strong>
+              <small>Тестовая карта · снежки и мишени</small>
+            </span>
+          </div>
+          <div class="stats">
+            <div class="stat"><b id="statScore">0</b><span>очки</span></div>
+            <div class="stat"><b id="statKills">0</b><span>снеговиков</span></div>
+            <div class="stat"><b id="statHits">0</b><span>попаданий</span></div>
+          </div>
+        </header>
+
+        <div id="crosshair" class="crosshair">
+          <div class="ring">
+            <div class="ring-fill"></div>
+            <div class="ring-hole"></div>
+          </div>
+          <svg class="cross" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
+            <circle cx="32" cy="32" r="2.1" fill="rgba(255,255,255,0.95)" />
+            <path
+              d="M32 13v6M32 45v6M13 32h6M45 32h6"
+              stroke="rgba(255,255,255,0.72)"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+          <div class="hitmark" id="hitmark">✕</div>
+          <div class="charge-label" id="chargeLabel"></div>
+        </div>
+        <div id="popups" class="popups"></div>
+
+        <footer class="hud-bottom">
+          <div class="panel supply-panel">
+            <div class="panel-head"><span>СНЕГ</span><b id="snowValue">100</b></div>
+            <div class="bar"><i id="snowFill"></i><div class="bar-ticks"></div></div>
+            <div class="supply-hint" id="snowHint">Зажми <kbd>F</kbd> рядом со снегом</div>
+          </div>
+
+          <div class="panel type-panel">
+            <div class="panel-head"><span>СНЕЖОК</span><b>Q — сменить</b></div>
+            <div class="chips" id="typeChips"></div>
+          </div>
+
+          <div class="panel controls-panel">
+            <div class="ctrl"><kbd>WASD</kbd><span>движение</span></div>
+            <div class="ctrl"><kbd>Shift</kbd><span>бег</span></div>
+            <div class="ctrl"><kbd>Space</kbd><span>прыжок</span></div>
+            <div class="ctrl"><kbd>ЛКМ</kbd><span>лепить / бросить</span></div>
+            <div class="ctrl"><kbd>F</kbd><span>набрать снег</span></div>
+            <div class="ctrl"><kbd>ПКМ</kbd><span>прицел</span></div>
+            <div class="ctrl"><kbd>Q</kbd><span>тип снежка</span></div>
+            <div class="ctrl"><kbd>M</kbd><span>звук</span></div>
+            <div class="ctrl"><kbd>Esc</kbd><span>пауза</span></div>
+          </div>
+        </footer>
+
+        <div id="toast" class="toast"></div>
+        <div id="lockHint" class="lock-hint hidden">
+          Мышь не захвачена: зажми <kbd>ПКМ</kbd> и веди мышью, чтобы осмотреться
+        </div>
+      </div>
+
+      <div id="menu" class="overlay menu">
+        <div class="menu-card">
+          <div class="menu-kicker">Тестовая карта · 0 ботов</div>
+          <h1>СНЕЖНАЯ<br /><em>ВОЙНУШКА</em></h1>
+          <p class="menu-lead">
+            Снег скрипит под ногами, руки в снегу. Лепи снежок, держи заряд — и запускай его
+            по снеговикам так, чтобы ком разлетался облаком.
+          </p>
+          <div class="menu-grid">
+            <div><kbd>WASD</kbd> / <kbd>Shift</kbd> — ходить и бегать</div>
+            <div><kbd>Space</kbd> — прыжок</div>
+            <div><kbd>ЛКМ</kbd> — лепить, отпустить — бросок</div>
+            <div><kbd>F</kbd> — набрать снега в руки</div>
+            <div><kbd>ПКМ</kbd> — прицелиться</div>
+            <div><kbd>Q</kbd> — сменить тип снежка</div>
+            <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> — тип напрямую</div>
+            <div><kbd>Esc</kbd> — пауза</div>
+          </div>
+          <button id="startBtn" class="cta">В БОЙ <span>→</span></button>
+          <div class="menu-foot">1 игрок · снег, ветер и десять снеговиков-мишеней</div>
+        </div>
+      </div>
+
+      <div id="pause" class="overlay pause hidden">
+        <div class="pause-card">
+          <div class="menu-kicker">Пауза</div>
+          <h2>ПЕРЕДЫШКА</h2>
+          <p>Снег не тает. Снеговики ждут.</p>
+          <button id="resumeBtn" class="cta">ПРОДОЛЖИТЬ <span>→</span></button>
+          <div class="pause-stats">
+            <div><b id="pauseScore">0</b><span>очки</span></div>
+            <div><b id="pauseHits">0</b><span>попаданий</span></div>
+            <div><b id="pauseKills">0</b><span>снеговиков</span></div>
+          </div>
+          <button id="restartBtn" class="ghost">Сбросить счёт и позицию</button>
+        </div>
+      </div>
+
+      <div id="loading" class="overlay loading">
+        <div class="loader-flake">❄</div>
+        <div class="loader-text">Лепим карту…</div>
+      </div>
+    </div>
+    <noscript>Для игры нужен JavaScript.</noscript>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
