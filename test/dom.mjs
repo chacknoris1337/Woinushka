@@ -44,6 +44,13 @@ const hudIds = [
   'tallyStone',
   'tallyLoose',
   'tallyKills',
+  'teams',
+  'allyAlive',
+  'allyTotal',
+  'allyScore',
+  'enemyAlive',
+  'enemyTotal',
+  'enemyScore',
   'hpPanel',
   'hpFill',
   'hpValue',
@@ -81,7 +88,7 @@ check('menu explains packing snow', /F/.test(document.getElementById('menu').tex
 check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
 check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
 check('menu mentions the summon key', /<kbd>B<\/kbd>/.test(document.getElementById('menu').innerHTML));
-check('page carries a build stamp', /сборка\s*10/i.test(document.body.textContent));
+check('page carries a build stamp', /сборка\s*11/i.test(document.body.textContent));
 check('stale page warning exists', !!document.getElementById('staleBanner')
   && !!document.getElementById('reloadBtn'));
 check('bot intro banner exists', !!document.getElementById('botIntro'));
@@ -89,7 +96,8 @@ check('stale warning starts hidden',
   document.getElementById('staleBanner').classList.contains('hidden'));
 check('bot marker starts hidden', document.getElementById('botMarker').classList.contains('hidden'));
 check('error banner starts hidden', document.getElementById('errorBanner').classList.contains('hidden'));
-check('menu introduces the test bot', /снеговик-боец/i.test(document.getElementById('menu').textContent));
+check('menu introduces the teams', /9 своих|девять своих/i.test(
+  document.getElementById('menu').textContent));
 check('menu warns about ice damage', /ледяной/i.test(document.getElementById('menu').textContent));
 
 const { Hud } = await import('../src/ui/hud.js');
@@ -174,6 +182,24 @@ check('tally counts loot', document.getElementById('tallyIce').textContent === '
   && document.getElementById('tallyLoose').textContent === '7');
 check('tally counts knocked-down snowmen',
   document.getElementById('tallyKills').textContent === '4');
+
+// Табло команд.
+hud.setTeams({ ally: { alive: 7, total: 10, score: 3 }, enemy: { alive: 4, total: 10, score: 1 } });
+check('team board shows both sides',
+  document.getElementById('allyAlive').textContent === '7'
+  && document.getElementById('allyTotal').textContent === '10'
+  && document.getElementById('enemyAlive').textContent === '4'
+  && document.getElementById('enemyTotal').textContent === '10',
+  document.getElementById('teams').textContent.replace(/\s+/g, ' ').trim());
+check('team board shows the score',
+  document.getElementById('allyScore').textContent === '3'
+  && document.getElementById('enemyScore').textContent === '1');
+hud.setTeams({ ally: { alive: 0, total: 10, score: 3 }, enemy: { alive: 0, total: 10, score: 3 } });
+check('empty teams are flagged',
+  document.getElementById('teams').classList.contains('ally-empty')
+  && document.getElementById('teams').classList.contains('enemy-empty'));
+hud.setTeams({ ally: { alive: 10, total: 10, score: 0 }, enemy: { alive: 10, total: 10, score: 0 } });
+check('board clears the empty state', !document.getElementById('teams').classList.contains('ally-empty'));
 
 // Здоровье игрока.
 hud.setHealth({ hp: 100, max: 100 });

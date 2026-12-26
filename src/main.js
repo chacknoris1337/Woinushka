@@ -24,6 +24,7 @@ import { SupplyField } from './gameplay/supplies.js';
 import { SnowballSystem } from './gameplay/snowballs.js';
 import { GameSession } from './gameplay/gameSession.js';
 import { SnowBot } from './entities/snowBot.js';
+import { createMatchBots } from './gameplay/match.js';
 import { Hud } from './ui/hud.js';
 import { projectPoint } from './ui/targetMarker.js';
 
@@ -44,7 +45,7 @@ const reloadBtn = document.getElementById('reloadBtn');
 const botIntroEl = document.getElementById('botIntro');
 
 /** Номер сборки. Меняется вместе с public/version.json — по нему ловим кэш. */
-const BUILD = 10;
+const BUILD = 11;
 const botMarkerEl = document.getElementById('botMarker');
 const botMarkerDistEl = document.getElementById('botMarkerDist');
 
@@ -137,7 +138,7 @@ sun.orthoBottom = -78;
 sun.shadowMinZ = 1;
 sun.shadowMaxZ = 520;
 
-const shadowGenerator = new ShadowGenerator(2048, sun);
+const shadowGenerator = new ShadowGenerator(1024, sun);
 shadowGenerator.usePercentageCloserFiltering = true;
 shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_HIGH;
 shadowGenerator.bias = 0.0012;
@@ -191,22 +192,21 @@ pipeline.imageProcessing.exposure = 1.02;
 const snowballs = new SnowballSystem(scene, fx, sfx, { world });
 const inventory = new SnowInventory();
 
-// Тестовый бот: снеговик, который умеет всё то же, что и игрок.
-// Если он почему-то не соберётся — игра live останется, а причина будет на экране.
-let bot = null;
+// Матч 10 на 10: девять своих снеговиков и десять вражеских.
+// Если кто-то не соберётся — игра останется, а причина будет на экране.
+const bots = [];
 try {
-  bot = new SnowBot(scene, {
+  bots.push(...createMatchBots(scene, {
     supplies,
     world,
     snowballs,
     fx,
     sfx,
     shadow: shadowGenerator,
-    spawn: { x: 1, z: 3.4 },
-  });
+  }));
 } catch (error) {
-  console.error('Снеговик не создался', error);
-  showError(`снеговик не создался: ${error.message}`);
+  console.error('Снеговики не создались', error);
+  showError(`снеговики не создались: ${error.message}`);
 }
 
 const session = new GameSession({
@@ -222,7 +222,7 @@ const session = new GameSession({
   hud,
   world,
   mounds: scenery.mounds,
-  bot,
+  bots,
 });
 
 // ---------------------------------------------------------------------------
@@ -232,17 +232,16 @@ const session = new GameSession({
 /** Большая надпись в центре: где снеговик и что делать, если его не видно. */
 function showBotIntro() {
   if (!botIntroEl) return;
-  if (!bot) {
-    botIntroEl.innerHTML = '<b>СНЕГОВИК НЕ СОЗДАЛСЯ</b>'
+  if (!bots.length) {
+    botIntroEl.innerHTML = '<b>СНЕГОВИКИ НЕ СОЗДАЛИСЬ</b>'
       + '<span>смотри красную плашку внизу экрана</span>';
     botIntroEl.classList.add('bad');
   } else {
-    const dx = bot.position.x - player.position.x;
-    const dz = bot.position.z - player.position.z;
-    const distance = Math.hypot(dx, dz);
-    botIntroEl.innerHTML = '<b>СНЕГОВИК-БОЕЦ</b>'
-      + `<span>${distance.toFixed(1)} м прямо перед тобой · ${Math.round(bot.health.hp)} HP</span>`
-      + '<em>не видно? нажми B — он встанет вплотную</em>';
+    const state = session.teamState();
+    botIntroEl.innerHTML = '<b>9 СВОИХ + ТЫ ПРОТИВ 10 ВРАГОВ</b>'
+      + `<span>свои ${state.ally.alive}/${state.ally.total} · враги ${state.enemy.alive}/${state.enemy.total}`
+      + ' · синие шарфы — наши, красные — чужие</span>'
+      + '<em>B — поставить ближайшего врага перед собой</em>';
     botIntroEl.classList.remove('bad');
   }
   botIntroEl.classList.remove('hidden');
@@ -257,7 +256,7 @@ function beginGame() {
   session.begin();
   input.requestLock();
   showBotIntro();
-  hud.toast('F — снег · ЛКМ — лепить и бросать · B — поставить снеговика перед собой', 4200);
+  hud.toast('F — снег · ЛКМ — лепить и бросать · впереди десять врагов', 4200);
 }
 
 function pauseGame() {
@@ -305,12 +304,13 @@ const _markerPoint = new Vector3();
 /** Маркер над снеговиком: видно, где он, даже если он далеко или за сугробом. */
 function updateBotMarker() {
   if (!botMarkerEl) return;
-  const show = Boolean(bot && session.active);
+  const target = session.nearestEnemy;
+  const show = Boolean(target && target.alive && session.active);
   if (!show) {
     botMarkerEl.classList.add('hidden');
     return;
   }
-  _markerPoint.copyFrom(bot.position);
+  _markerPoint.copyFrom(target.position);
   _markerPoint.y += 2.7;
   const width = engine.getRenderWidth();
   const height = engine.getRenderHeight();
@@ -322,8 +322,8 @@ function updateBotMarker() {
   botMarkerEl.classList.remove('hidden');
   botMarkerEl.style.left = `${Math.round(p.x)}px`;
   botMarkerEl.style.top = `${Math.round(p.y)}px`;
-  const dx = bot.position.x - player.position.x;
-  const dz = bot.position.z - player.position.z;
+  const dx = target.position.x - player.position.x;
+  const dz = target.position.z - player.position.z;
   const label = `${Math.round(Math.hypot(dx, dz))} м`;
   if (botMarkerDistEl && botMarkerDistEl.textContent !== label) {
     botMarkerDistEl.textContent = label;

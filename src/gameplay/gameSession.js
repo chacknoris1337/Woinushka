@@ -3,6 +3,7 @@ import { PACK_TIME, SCOOP_RATE, WINDUP_TIME, kindSpeed, packLabel } from './snow
 import { raycastTerrain } from '../world/terrain.js';
 import { Health } from './health.js';
 import { angleDelta } from '../core/mathutil.js';
+import { TEAM_ALLY, TEAM_ENEMY } from './teams.js';
 import {
   BLIND_TIME,
   KICK_ARC,
@@ -59,6 +60,7 @@ export class GameSession {
     world,
     mounds = [],
     bot = null,
+    bots = null,
   }) {
     this.input = input;
     this.player = player;
@@ -72,8 +74,14 @@ export class GameSession {
     this.hud = hud;
     this.world = world || { circles: [], boxes: [] };
     this.mounds = mounds;
-    /** Снеговик-боец — учится всему тому же, что умеет игрок. */
-    this.bot = bot;
+    /** Снеговики обеих команд: 9 своих и 10 вражеских. */
+    this.bots = [];
+    if (Array.isArray(bots)) this.bots.push(...bots.filter(Boolean));
+    else if (bot) this.bots.push(bot);
+    /** Счёт по сбитым. */
+    this.score = { [TEAM_ALLY]: 0, [TEAM_ENEMY]: 0 };
+    /** Ближайший живой враг — для панели и маркера. */
+    this.nearestEnemy = null;
 
     /** Здоровье игрока: восстанавливается, если по нему не попадали. */
     this.health = new Health(PLAYER_MAX_HP, {
@@ -130,8 +138,7 @@ export class GameSession {
 
   begin() {
     this.active = true;
-    // Снеговик стоит перед игроком и машет первые секунды — его видно сразу.
-    if (this.bot) this.bot.greet(3.4);
+
     // Без этого флага Input игнорирует клавиши и мышь — играть нельзя.
     this.input.active = true;
     this.hud.show();
@@ -167,7 +174,10 @@ export class GameSession {
     this.health.reset();
     this.downed = false;
     this.downT = 0;
-    if (this.bot) this.bot.reset();
+    for (const b of this.bots) b.reset();
+    this.score[TEAM_ALLY] = 0;
+    this.score[TEAM_ENEMY] = 0;
+    this.nearestEnemy = null;
     this.mode = 'idle';
     this.charge = 0;
     this.windup = 0;
@@ -239,7 +249,7 @@ export class GameSession {
     this.viewModel.update(dt);
 
     this._computeAim();
-    this._updateBot(dt);
+    this._updateBots(dt);
 
     this.snowballs.update(dt, this.world, this._targets());
 
@@ -555,11 +565,35 @@ export class GameSession {
 
   // ------------------------------------------------------------------ бот и цели
 
-  /** Цели для летящих снежков: глыбы, бот и сам игрок. */
+  /** Цели для летящих снежков: глыбы, все снеговики и сам игрок. */
   _targets() {
     const list = this.supplies.colliders();
-    if (this.bot) list.push(...this.bot.hitboxes());
-    if (this.health.alive) list.push(...this._playerHitboxes());
+    if (this.health.alive && !this.downed) list.push(...this._playerHitboxes());
+    for (const b of this.bots) list.push(...b.hitboxes());
+    return list;
+  }
+
+  /** Кого можно бить: игрок и все снеговики, с командой и скоростью. */
+  _actors() {
+    const list = [];
+    if (this.health.alive) {
+      list.push({
+        team: TEAM_ALLY,
+        kind: 'player',
+        position: this.player.position,
+        velocity: this.player.velocity,
+        alive: !this.downed,
+      });
+    }
+    for (const b of this.bots) {
+      list.push({
+        team: b.team,
+        kind: 'bot',
+        position: b.position,
+        velocity: b.controller.velocity,
+        alive: b.alive,
+      });
+    }
     return list;
   }
 
@@ -570,7 +604,8 @@ export class GameSession {
       {
         kind: 'actor',
         actor: 'player',
-        faction: 'player',
+        target: 'player',
+        faction: TEAM_ALLY,
         x: p.x,
         y: p.y + 1.05,
         z: p.z,
@@ -580,7 +615,8 @@ export class GameSession {
       {
         kind: 'actor',
         actor: 'player',
-        faction: 'player',
+        target: 'player',
+        faction: TEAM_ALLY,
         x: p.x,
         y: p.y + 1.62,
         z: p.z,
@@ -590,14 +626,30 @@ export class GameSession {
     ];
   }
 
-  /** B — поставить снеговика прямо перед собой и показать, что он существует. */
+  /** B — поставить ближайшего врага прямо перед собой (проверка, что они есть). */
   _updateSummon() {
     if (!this.input.wasPressed('KeyB')) return;
-    if (!this.bot) {
-      this.hud.toast('Бота нет на этой карте', 2000);
+    const enemies = this.bots.filter((b) => b.team === TEAM_ENEMY);
+    if (!enemies.length) {
+      this.hud.toast('Врагов нет на этой карте', 2000);
       return;
     }
-    const info = this.bot.summon(this.player.position, this.cameraRig.yaw, 2.6);
+    const p = this.player.position;
+    let target = null;
+    let bestDist = Infinity;
+    for (const b of enemies) {
+      if (!b.alive) continue;
+      const d = Math.hypot(b.position.x - p.x, b.position.z - p.z);
+      if (d < bestDist) {
+        bestDist = d;
+        target = b;
+      }
+    }
+    if (!target) {
+      this.hud.toast('Все враги рассыпаны — сейчас вернутся', 2000);
+      return;
+    }
+    const info = target.summon(this.player.position, this.cameraRig.yaw, 2.6);
     if (!info.alive) {
       this.hud.toast(
         `Снеговик рассыпан, вернётся через ${Math.max(0, info.respawnT).toFixed(1)} с`,
@@ -605,32 +657,66 @@ export class GameSession {
       );
       return;
     }
-    this.hud.popup('снеговик здесь');
+    this.hud.popup('враг здесь');
     this.hud.toast(
-      `Снеговик перед тобой: ${info.meshes} деталей, ${info.hp} HP, ${info.distance.toFixed(1)} м`,
+      `${target.name} перед тобой: ${info.meshes} деталей, ${info.hp} HP, ${info.distance.toFixed(1)} м`,
       3000,
     );
   }
 
-  /** Состояние бота для HUD: HP, дистанция, куда он от тебя и виден ли. */
+  /** Ближайший живой враг: HP, дистанция, куда он и виден ли. */
   _botStatus() {
-    if (!this.bot) return null;
-    const status = this.bot.status(this.player.position);
     const p = this.player.position;
-    const b = this.bot.position;
-    const toBot = Math.atan2(b.x - p.x, b.z - p.z);
+    let best = null;
+    let bestDist = Infinity;
+    for (const b of this.bots) {
+      if (b.team !== TEAM_ENEMY || !b.alive) continue;
+      const d = Math.hypot(b.position.x - p.x, b.position.z - p.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = b;
+      }
+    }
+    this.nearestEnemy = best;
+    if (!best) return null;
+
+    const status = best.status(p);
+    const toBot = Math.atan2(best.position.x - p.x, best.position.z - p.z);
     status.bearing = angleDelta(this.cameraRig.yaw, toBot);
     status.inView = Math.abs(status.bearing) < 0.62;
     return status;
   }
 
-  _updateBot(dt) {
-    if (!this.bot) return;
-    this.bot.update(dt, {
-      position: this.player.position,
-      velocity: this.player.velocity,
-      alive: this.health.alive && !this.downed,
-    });
+  _updateBots(dt) {
+    if (!this.bots.length) return;
+    const actors = this._actors();
+    const eye = this.player.position;
+    for (const bot of this.bots) {
+      bot.update(dt, actors);
+      const distance = Math.hypot(bot.position.x - eye.x, bot.position.z - eye.z);
+      bot.setViewDistance(distance);
+    }
+  }
+
+  /** Сколько своих и врагов ещё на ногах. */
+  teamState() {
+    let allyAlive = this.health.alive && !this.downed ? 1 : 0;
+    let enemyAlive = 0;
+    let allyBots = 0;
+    let enemyBots = 0;
+    for (const b of this.bots) {
+      if (b.team === TEAM_ALLY) {
+        allyBots++;
+        if (b.alive) allyAlive++;
+      } else {
+        enemyBots++;
+        if (b.alive) enemyAlive++;
+      }
+    }
+    return {
+      ally: { alive: allyAlive, total: allyBots + 1, score: this.score[TEAM_ALLY] },
+      enemy: { alive: enemyAlive, total: enemyBots, score: this.score[TEAM_ENEMY] },
+    };
   }
 
   // ------------------------------------------------------------------ урон
@@ -663,6 +749,7 @@ export class GameSession {
     this.scooping = false;
     this.inventory.reset();
     this.stats.downs++;
+    this.score[TEAM_ENEMY] += 1;
     this.snowballs.updatePreview(this._origin, this._aim, 'plain', 0, false);
     this.cameraRig.kickDip = 0.85;
     this.hud.setDowned(true);
@@ -691,25 +778,32 @@ export class GameSession {
     this.sfx.blind();
   }
 
-  /** Снежок попал в бота. */
-  _damageBot(info) {
-    if (!this.bot || !this.bot.alive) return;
-    const applied = this.bot.takeHit(info.damage || 0);
+  /** Снежок попал в снеговика. */
+  _damageBot(bot, info) {
+    if (!bot || !bot.alive) return;
+    const applied = bot.takeHit(info.damage || 0);
     if (!applied) return;
 
-    this.stats.hits++;
-    this.stats.damage += applied;
-    this.hud.hit(applied >= 24);
-    this.hud.popup(`−${applied}`, 'dmg');
-    this.sfx.hit(applied >= 24);
+    const byPlayer = info.thrower === 'player';
+    if (byPlayer) {
+      this.stats.hits++;
+      this.stats.damage += applied;
+      this.hud.hit(applied >= 24);
+      this.hud.popup(`−${applied}`, 'dmg');
+      this.sfx.hit(applied >= 24);
+    }
 
-    if (!this.bot.alive) {
-      this.stats.kills++;
-      this.hud.popup('снеговик рассыпался', 'kill');
-      this.hud.toast('Снеговик рассыпался — вернётся через несколько секунд', 2400);
+    if (!bot.alive) {
+      const killerTeam = info.faction === TEAM_ALLY ? TEAM_ALLY : TEAM_ENEMY;
+      this.score[killerTeam] += 1;
+      if (byPlayer) {
+        this.stats.kills++;
+        this.hud.popup('снеговик рассыпался', 'kill');
+        this.hud.toast('Снеговик рассыпался — вернётся через несколько секунд', 2400);
+      }
       this.sfx.destroy();
     }
-    this.hud.setTally(this.stats);
+    if (byPlayer) this.hud.setTally(this.stats);
   }
 
   // ------------------------------------------------------------------ impacts
@@ -718,12 +812,13 @@ export class GameSession {
     const { hud } = this;
 
     if (info.type === 'actor') {
-      const actor = info.actor || (info.collider && info.collider.actor);
-      if (actor === 'bot') {
-        this._damageBot(info);
+      const target = info.target || (info.collider && info.collider.target);
+      if (target && target !== 'player' && typeof target.takeHit === 'function') {
+        if (info.kind === 'loose' || info.damage <= 0) target.blindBy?.(BLIND_TIME);
+        else this._damageBot(target, info);
         return;
       }
-      if (actor === 'player') {
+      if (target === 'player') {
         if (this.downed) return;
         if (info.kind === 'loose' || info.damage <= 0) {
           this._blindPlayer();
@@ -731,7 +826,6 @@ export class GameSession {
           return;
         }
         this._hurtPlayer(info.damage);
-        return;
       }
     }
 
@@ -767,6 +861,7 @@ export class GameSession {
     hud.setHealth(this.health);
     const botStatus = this._botStatus();
     hud.setTarget(botStatus && botStatus.distance < 220 ? botStatus : null);
+    hud.setTeams(this.teamState());
     hud.setSnow(inventory.snow, inventory.balls, this.scooping, this.nearMound, inventory.hasBall);
 
     if (this.mode === 'pack') {

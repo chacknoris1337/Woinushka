@@ -138,6 +138,8 @@ const { SnowBot } = await import('../src/entities/snowBot.js');
 const { Health } = await import('../src/gameplay/health.js');
 const { BOT_MAX_HP, BOT_RESPAWN, PLAYER_MAX_HP } = await import('../src/gameplay/combat.js');
 const { projectPoint } = await import('../src/ui/targetMarker.js');
+const { createMatchBots } = await import('../src/gameplay/match.js');
+const { ALLY_BOTS, ENEMY_BOTS, TEAM_ALLY, TEAM_ENEMY } = await import('../src/gameplay/teams.js');
 
 const checks = [];
 function check(name, condition, detail = '') {
@@ -482,6 +484,7 @@ const hudCalls = {
   hurts: [],
   blinds: [],
   downed: [],
+  teams: [],
   hits: 0,
   shown: false,
 };
@@ -500,6 +503,7 @@ const hudStub = {
   hurt(amount) { hudCalls.hurts.push(amount); },
   blind(seconds) { hudCalls.blinds.push(seconds); },
   setDowned(downed) { hudCalls.downed.push(Boolean(downed)); },
+  setTeams(state) { hudCalls.teams.push(state); },
   popup(text) { hudCalls.pops.push(text); },
   toast(text) { hudCalls.toasts.push(text); },
   update() {},
@@ -999,7 +1003,8 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
 // HUD-навигация: куда смотреть, чтобы найти снеговика.
 {
   session.reset();
-  session.bot = bot;
+  session.bots.length = 0;
+  session.bots.push(bot);
   session.cameraRig.yaw = 0;
   session.player.spawn(0, 0);
 
@@ -1022,7 +1027,7 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
   st = session._botStatus();
   check('bot behind you is marked as behind', Math.abs(st.bearing) > 2 && !st.inView,
     `угол ${st.bearing.toFixed(2)}`);
-  session.bot = null;
+  session.bots.length = 0;
 }
 
 // Далеко ушёл — сам идёт к игроку, а не пропадает в лесу.
@@ -1056,8 +1061,8 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
     spawn: { x: -8, z: 20 },
   });
   const casters = shadowGenerator.getShadowMap().renderList.length;
-  check('bot casts a shadow', casters >= shadowBot.meshes.length - 1,
-    `${casters} из ${shadowBot.meshes.length}`);
+  check('bot casts a shadow', casters >= 3 && casters < shadowBot.meshes.length,
+    `${casters} крупных кома из ${shadowBot.meshes.length} мешей`);
   shadowBot.reset();
   check('bot reset restores health and position',
     shadowBot.health.hp === BOT_MAX_HP && Math.hypot(shadowBot.position.x + 8, shadowBot.position.z - 20) < 1.5);
@@ -1075,7 +1080,8 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
   const fakeActor = {
     kind: 'actor',
     actor: 'bot',
-    faction: 'bot',
+    target: 'fake',
+    faction: 'enemy',
     x: 0,
     y: chest,
     z: 7,
@@ -1098,17 +1104,18 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
     kind: 'plain',
     charge: 1,
     windup: 1,
-    faction: 'bot',
+    faction: 'enemy',
   });
   simulate(1.4, [fakeActor]);
-  check('a bot ball does not hit the bot itself', lastHit === null || lastHit.type !== 'actor',
+  check('a ball does not hit its own team', lastHit === null || lastHit.type !== 'actor',
     `type=${lastHit?.type}`);
 }
 
 // Сессия: урон боту, урон игроку, сбитый игрок и возрождение.
 {
   snowballs.onHit = (info) => session._onImpact(info);
-  session.bot = bot;
+  session.bots.length = 0;
+  session.bots.push(bot);
   session.reset();
   bot.controller.spawn(4, 10);
   snowballs.reset();
@@ -1116,60 +1123,60 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
   hudCalls.hurts.length = 0;
   hudCalls.downed.length = 0;
 
-  session._onImpact({
+  const hitBot = (target, damage, kind = 'ice', faction = 'ally') => ({
     type: 'actor',
     actor: 'bot',
-    kind: 'ice',
-    damage: 40,
-    position: new Vector3(4, 2, 10),
+    kind,
+    damage,
+    faction,
+    thrower: 'player',
+    collider: {
+      kind: 'actor',
+      actor: 'bot',
+      target,
+      faction: target.team,
+      ref: target.health,
+    },
+    position: new Vector3(target.position.x, target.position.y + 1, target.position.z),
   });
+  const hitPlayer = (damage, kind = 'plain', faction = 'enemy', thrower = null) => ({
+    type: 'actor',
+    actor: 'player',
+    kind,
+    damage,
+    faction,
+    thrower, collider: { kind: 'actor', actor: 'player', target: 'player', faction: 'ally', ref: session.health },
+    position: session.player.position.clone(),
+  });
+
+  session._onImpact(hitBot(bot, 40));
   check('a hit on the bot takes its health', bot.health.hp === BOT_MAX_HP - 40,
     `${bot.health.hp} HP`);
   check('the session counts hits and damage', session.stats.hits === 1 && session.stats.damage === 40);
   check('damage popup shows up', hudCalls.pops.some((p) => p.includes('−40')));
 
-  session._onImpact({
-    type: 'actor',
-    actor: 'bot',
-    kind: 'stone',
-    damage: 500,
-    position: new Vector3(4, 2, 10),
-  });
+  session._onImpact(hitBot(bot, 500, 'stone'));
   check('the bot can be knocked down', !bot.alive && session.stats.kills === 1);
   check('kill popup shows up', hudCalls.pops.some((p) => p.includes('рассыпался')));
+  check('a knocked-down enemy gives the allies a point', session.score.ally === 1,
+    `счёт ${session.score.ally}:${session.score.enemy}`);
 
   const hpPlayer = session.health.hp;
-  session._onImpact({
-    type: 'actor',
-    actor: 'player',
-    kind: 'plain',
-    damage: 35,
-    position: new Vector3(0, 2, 0),
-  });
+  session._onImpact(hitPlayer(35));
   check('bot snowballs hurt the player', session.health.hp === hpPlayer - 35,
     `${hpPlayer} → ${session.health.hp}`);
   check('a hit flashes the screen red', hudCalls.hurts.length === 1, `${hudCalls.hurts[0]} урона`);
 
   const hpBeforeLoose = session.health.hp;
-  session._onImpact({
-    type: 'actor',
-    actor: 'player',
-    kind: 'loose',
-    damage: 0,
-    position: new Vector3(0, 2, 0),
-  });
+  session._onImpact(hitPlayer(0, 'loose'));
   check('a handful of snow blinds but does not hurt', session.health.hp === hpBeforeLoose
     && hudCalls.blinds.length > 0);
 
-  session._onImpact({
-    type: 'actor',
-    actor: 'player',
-    kind: 'ice',
-    damage: 1000,
-    position: new Vector3(0, 2, 0),
-  });
+  session._onImpact(hitPlayer(1000, 'ice'));
   check('the player goes down from a lethal hit', session.downed && session.health.hp === 0);
   check('downed state reaches the HUD', hudCalls.downed.includes(true));
+  check('a downed player gives the enemies a point', session.score.enemy === 1,
+    `счёт ${session.score.ally}:${session.score.enemy}`);
   check('downed player drops the snow', session.inventory.snow === 0 && !session.inventory.hasBall);
 
   for (let i = 0; i < 60 * 4; i++) session.update(1 / 60);
@@ -1182,7 +1189,8 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
 // Полная цепочка: бросок игрока через сессию бьёт снеговика.
 {
   session.reset();
-  session.bot = bot;
+  session.bots.length = 0;
+  session.bots.push(bot);
   session.snowballs.onHit = (info) => session._onImpact(info);
   bot.health.revive();
   bot.controller.spawn(0, 6);
@@ -1210,14 +1218,14 @@ check('bot walks toward its business', Math.hypot(bot.position.x - 4, bot.positi
     kind: 'ice',
     charge: 1,
     windup: 1,
-    faction: 'bot',
+    faction: 'enemy',
   });
   for (let i = 0; i < 60 && session.health.hp === PLAYER_MAX_HP; i++) {
     session.snowballs.update(1 / 60, world, session._targets());
   }
   check('a bot throw reaches the player', session.health.hp < PLAYER_MAX_HP,
     `${session.health.hp} HP`);
-  session.bot = null;
+  session.bots.length = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1275,6 +1283,193 @@ console.log('\n--- снеговик на экране ---');
     `${Math.round(close.x)}, ${Math.round(close.y)}`);
   check('summoned snowman faces the player', Math.abs(bot.yaw - Math.PI) < 0.15,
     bot.yaw.toFixed(2));
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- матч 10 на 10 ---');
+{
+  session.bots.length = 0;
+  const sun2 = scene.lights.find((l) => l instanceof DirectionalLight);
+  const shadowGenerator2 = sun2 ? new ShadowGenerator(512, sun2) : null;
+  const roster = createMatchBots(scene, {
+    supplies,
+    world,
+    snowballs,
+    fx,
+    sfx,
+    shadow: shadowGenerator2,
+  });
+  session.bots.push(...roster);
+  session.reset();
+
+  const allies = roster.filter((b) => b.team === TEAM_ALLY);
+  const enemies = roster.filter((b) => b.team === TEAM_ENEMY);
+
+  check('девять своих снеговиков', allies.length === 9 && ALLY_BOTS === 9, `${allies.length} своих`);
+  check('десять вражеских снеговиков', enemies.length === 10 && ENEMY_BOTS === 10,
+    `${enemies.length} врагов`);
+  check('в матче девятнадцать ботов', roster.length === 19);
+
+  check('свои стоят вокруг игрока',
+    allies.every((b) => Math.hypot(b.position.x, b.position.z) < 22),
+    `дальний свой в ${Math.max(...allies.map((b) => Math.hypot(b.position.x, b.position.z))).toFixed(1)} м`);
+  check('враги стоят впереди, за полем',
+    enemies.every((b) => b.position.z > 30 && Math.abs(b.position.x) < 34),
+    `ближний враг на z=${Math.min(...enemies.map((b) => b.position.z)).toFixed(1)}`);
+
+  check('свои в синем, враги в красном',
+    allies.every((b) => b.colors === roster.find((x) => x.team === TEAM_ALLY).colors)
+      && allies[0].colors.scarf !== enemies[0].colors.scarf,
+    `${allies[0].colors.scarf} / ${enemies[0].colors.scarf}`);
+
+  check('у всех снеговиков разные имена', new Set(roster.map((b) => b.name)).size === 19,
+    roster.slice(0, 2).map((b) => b.name).join(', '));
+  check('у всех свои точки возрождения',
+    new Set(roster.map((b) => `${b.spawnPoint.x.toFixed(2)}:${b.spawnPoint.z.toFixed(2)}`)).size === 19);
+
+  if (shadowGenerator2) {
+    check('снеговики обеих команд отбрасывают тень',
+      shadowGenerator2.getShadowMap().renderList.length >= roster.length,
+      `${shadowGenerator2.getShadowMap().renderList.length} кастеров`);
+  }
+
+  const state = session.teamState();
+  check('табло знает состав команд',
+    state.ally.total === 10 && state.enemy.total === 10
+      && state.ally.alive === 10 && state.enemy.alive === 10,
+    `${state.ally.alive}/${state.ally.total} против ${state.enemy.alive}/${state.enemy.total}`);
+  session.update(1 / 60);
+  check('состав ушёл в HUD', hudCalls.teams.length > 0
+    && hudCalls.teams[hudCalls.teams.length - 1].ally.total === 10,
+    `${hudCalls.teams.length} обновлений`);
+
+  // Никто не целится в своих — даже когда свой стоит вплотную.
+  const actors = session._actors();
+  check('никто не выбирает своей цели',
+    roster.every((b) => {
+      const t = b.pickTarget(actors);
+      return !t || t.team !== b.team;
+    }));
+
+  // Свой и враг в 14 метрах друг от друга видят друг друга.
+  const duelAlly = allies[0];
+  const duelEnemy = enemies[0];
+  session.bots.length = 0;
+  session.bots.push(duelAlly, duelEnemy);
+  duelAlly.health.revive();
+  duelEnemy.health.revive();
+  duelAlly.controller.spawn(0, 6);
+  duelEnemy.controller.spawn(0, 20);
+  session.player.spawn(0, -20);
+  const duel = session._actors();
+  const allyPick = duelAlly.pickTarget(duel);
+  const enemyPick = duelEnemy.pickTarget(duel);
+  check('свой видит врага', Boolean(allyPick) && allyPick.team === TEAM_ENEMY,
+    allyPick ? allyPick.kind : 'никого');
+  check('враг видит своего', Boolean(enemyPick) && enemyPick.team === TEAM_ALLY,
+    enemyPick ? enemyPick.kind : 'никого');
+
+  // Дружественный огонь: снежок своей команды своего не ранит.
+  session.snowballs.reset();
+  session.snowballs.onHit = (info) => session._onImpact(info);
+  const victim = allies[1];
+  victim.health.revive();
+  victim.controller.spawn(0, 8);
+  session.bots.length = 0;
+  session.bots.push(victim);
+  const hpBeforeFriendly = victim.health.hp;
+  session.snowballs.throwBall(new Vector3(0, victim.position.y + 1.0, 4.4), new Vector3(0, 0, 1), {
+    kind: 'plain',
+    charge: 1,
+    windup: 1,
+    faction: TEAM_ALLY,
+    thrower: allies[2],
+  });
+  for (let i = 0; i < 90; i++) session.snowballs.update(1 / 60, world, session._targets());
+  check('свой снежок не ранит своего', victim.health.hp === hpBeforeFriendly,
+    `${hpBeforeFriendly} → ${victim.health.hp} HP`);
+
+  // Вражеский — ранит, но в счёт игрока не идёт.
+  session.snowballs.throwBall(new Vector3(0, victim.position.y + 1.0, 4.4), new Vector3(0, 0, 1), {
+    kind: 'plain',
+    charge: 1,
+    windup: 1,
+    faction: TEAM_ENEMY,
+    thrower: enemies[0],
+  });
+  for (let i = 0; i < 90 && victim.health.hp === hpBeforeFriendly; i++) {
+    session.snowballs.update(1 / 60, world, session._targets());
+  }
+  check('вражеский снежок ранит своего', victim.health.hp < hpBeforeFriendly,
+    `${hpBeforeFriendly} → ${victim.health.hp} HP`);
+  check('чужое попадание не идёт в личный счёт',
+    session.stats.hits === 0 && session.score[TEAM_ALLY] === 0 && session.score[TEAM_ENEMY] === 0,
+    `${session.stats.hits} попаданий`);
+
+  // Счёт: своего сбил враг, врага сбил игрок.
+  const allyDown = allies[3];
+  allyDown.controller.spawn(20, 30);
+  session._onImpact({
+    type: 'actor',
+    kind: 'stone',
+    damage: 500,
+    faction: TEAM_ENEMY,
+    thrower: enemies[1],
+    collider: { kind: 'actor', actor: 'bot', target: allyDown, faction: TEAM_ALLY, ref: allyDown.health },
+    position: allyDown.position.clone(),
+  });
+  check('за сбитого своего очко врагам', session.score[TEAM_ENEMY] === 1 && !allyDown.alive,
+    `счёт ${session.score[TEAM_ALLY]}:${session.score[TEAM_ENEMY]}`);
+
+  const enemyDown = enemies[2];
+  enemyDown.controller.spawn(0, 30);
+  session._onImpact({
+    type: 'actor',
+    kind: 'ice',
+    damage: 500,
+    faction: TEAM_ALLY,
+    thrower: 'player',
+    collider: { kind: 'actor', actor: 'bot', target: enemyDown, faction: TEAM_ENEMY, ref: enemyDown.health },
+    position: enemyDown.position.clone(),
+  });
+  check('за сбитого врага очко своим', session.score[TEAM_ALLY] === 1 && !enemyDown.alive
+    && session.stats.kills === 1,
+    `счёт ${session.score[TEAM_ALLY]}:${session.score[TEAM_ENEMY]}`);
+
+  // Возрождение на своей точке.
+  session.bots.length = 0;
+  session.bots.push(allyDown, enemyDown);
+  let revivedAt = null;
+  for (let i = 0; i < 60 * 8 && !revivedAt; i++) {
+    session.update(1 / 60);
+    if (allyDown.alive) revivedAt = { x: allyDown.position.x, z: allyDown.position.z };
+  }
+  const backHome = revivedAt
+    && Math.hypot(revivedAt.x - allyDown.spawnPoint.x, revivedAt.z - allyDown.spawnPoint.z) < 2;
+  check('сбитый встаёт на своей точке', Boolean(backHome) && enemyDown.alive,
+    revivedAt
+      ? `${revivedAt.x.toFixed(1)}, ${revivedAt.z.toFixed(1)} вместо `
+        + `${allyDown.spawnPoint.x.toFixed(1)}, ${allyDown.spawnPoint.z.toFixed(1)}`
+      : 'не встал');
+
+  // Полный матч: девятнадцать ботов в деле.
+  session.bots.length = 0;
+  session.bots.push(...roster);
+  session.reset();
+  const enemyStart = enemies.map((b) => b.position.z);
+  const t0 = performance.now();
+  for (let i = 0; i < 180; i++) session.update(1 / 60);
+  const ms = performance.now() - t0;
+  check('девятнадцать ботов не тормозят игру', ms < 4000,
+    `${ms.toFixed(0)} мс на 3 секунды боя`);
+  check('никто не улетел за карту',
+    roster.every((b) => Number.isFinite(b.position.x) && Number.isFinite(b.position.z)
+      && Math.abs(b.position.x) < 200 && Math.abs(b.position.z) < 200));
+  const advanced = enemies.filter((b, i) => b.position.z < enemyStart[i] - 1).length;
+  check('враги идут в бой без команды', advanced >= 5, `${advanced} из 10 пошли вперёд`);
+
+  session.bots.length = 0;
+  session.reset();
 }
 
 // ---------------------------------------------------------------------------

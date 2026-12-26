@@ -1236,3 +1236,102 @@ kbd {
   padding: 8px 18px;
   font-size: 11px;
 }
+
+/* ---------- табло матча 10 на 10 ---------- */
+
+.teams {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 14px;
+  border-radius: 14px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 14px 32px rgba(3, 10, 20, 0.4);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.team-side {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.team-side span {
+  font-size: 9px;
+  letter-spacing: 0.18em;
+}
+
+.team-side b {
+  font-size: 13px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.team-side b i {
+  font-style: normal;
+}
+
+.team-side.ally span {
+  color: #8fd0ff;
+}
+
+.team-side.enemy span {
+  color: #ff9a8a;
+}
+
+.team-side.ally.ally-empty b,
+.teams.ally-empty .team-side.ally b {
+  color: var(--danger);
+}
+
+.teams.enemy-empty .team-side.enemy b {
+  color: var(--danger);
+}
+
+.team-score {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 0 8px;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  font-size: 16px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-score b {
+  font-size: 16px;
+}
+
+.team-score em {
+  font-style: normal;
+  opacity: 0.5;
+}
+
+.team-score b:first-child {
+  color: #8fd0ff;
+}
+
+.team-score b:last-child {
+  color: #ff9a8a;
+}
+
+@media (max-width: 860px) {
+  .teams {
+    top: auto;
+    bottom: 96px;
+    gap: 8px;
+    padding: 5px 10px;
+  }
+}

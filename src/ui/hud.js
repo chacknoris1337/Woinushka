@@ -48,6 +48,14 @@ export class Hud {
     this.tallyLoose = el('tallyLoose');
     this.tallyKills = el('tallyKills');
 
+    this.teamsEl = el('teams');
+    this.allyAlive = el('allyAlive');
+    this.allyTotal = el('allyTotal');
+    this.allyScore = el('allyScore');
+    this.enemyAlive = el('enemyAlive');
+    this.enemyTotal = el('enemyTotal');
+    this.enemyScore = el('enemyScore');
+
     this.hpPanel = el('hpPanel');
     this.hpFill = el('hpFill');
     this.hpValue = el('hpValue');
@@ -187,6 +195,24 @@ export class Hud {
     if (this.tallyStone) this.tallyStone.textContent = stats.stoneTaken ?? 0;
     if (this.tallyLoose) this.tallyLoose.textContent = stats.loose ?? 0;
     if (this.tallyKills) this.tallyKills.textContent = stats.kills ?? 0;
+  }
+
+  /** Табло матча: сколько своих и врагов на ногах и счёт по сбитым. */
+  setTeams(state) {
+    if (!this.teamsEl || !state) return;
+    const ally = state.ally || { alive: 0, total: 0, score: 0 };
+    const enemy = state.enemy || { alive: 0, total: 0, score: 0 };
+    const put = (node, value) => {
+      if (node && node.textContent !== String(value)) node.textContent = String(value);
+    };
+    put(this.allyAlive, ally.alive);
+    put(this.allyTotal, ally.total);
+    put(this.allyScore, ally.score);
+    put(this.enemyAlive, enemy.alive);
+    put(this.enemyTotal, enemy.total);
+    put(this.enemyScore, enemy.score);
+    this.teamsEl.classList.toggle('ally-empty', ally.alive <= 0);
+    this.teamsEl.classList.toggle('enemy-empty', enemy.alive <= 0);
   }
 
   /** Здоровье игрока: полоска + подпись состояния. */

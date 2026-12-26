@@ -13,7 +13,7 @@ import {
 } from './snowballKinds.js';
 import { PLAY_RADIUS, terrainHeight } from '../world/terrain.js';
 
-const POOL_SIZE = 40;
+const POOL_SIZE = 72;
 const PREVIEW_DOTS = 34;
 
 function makeBallMaterial(scene, kind, index) {
@@ -86,6 +86,7 @@ export class SnowballSystem {
         active: false,
         kind: 'plain',
         faction: 'player',
+        thrower: 'player',
         radius: 0.12,
         charge: 0,
         windup: 0,
@@ -137,9 +138,10 @@ export class SnowballSystem {
   /**
    * @param {Vector3} origin точка броска (рукавица)
    * @param {Vector3} direction нормализованное направление
-   * @param {{kind?: string, charge?: number, windup?: number, spread?: number, faction?: string}} opts
+   * @param {{kind?: string, charge?: number, windup?: number, spread?: number,
+   *   faction?: string, thrower?: string|object}} opts
    *   charge — плотность кома (размер и урон), windup — замах (скорость),
-   *   faction — чей бросок: свои цели он не задевает.
+   *   faction — команда бросающего (по своим не попадает), thrower — кто именно бросил.
    */
   throwBall(origin, direction, opts = {}) {
     const kind = SNOW_KINDS[opts.kind] ? opts.kind : 'plain';
@@ -163,6 +165,7 @@ export class SnowballSystem {
     slot.active = true;
     slot.kind = kind;
     slot.faction = opts.faction || 'player';
+    slot.thrower = opts.thrower || 'player';
     slot.charge = charge;
     slot.windup = windup;
     slot.radius = radius;
@@ -311,6 +314,8 @@ export class SnowballSystem {
       position: pos.clone(),
       collider: impact.collider || null,
       actor: impact.collider ? impact.collider.actor || null : null,
+      target: impact.collider ? impact.collider.target || null : null,
+      thrower: slot.thrower,
       faction: slot.faction,
       kind,
       charge: slot.charge,

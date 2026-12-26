@@ -35,6 +35,11 @@ import {
   kindSpeed,
 } from '../gameplay/snowballKinds.js';
 import { terrainHeight } from '../world/terrain.js';
+import {
+  TEAM_ALLY,
+  TEAM_COLORS,
+  TEAM_ENEMY,
+} from '../gameplay/teams.js';
 
 /** Сколько снега бот набирает, прежде чем лепить. */
 const SNOW_TARGET = 76;
@@ -96,14 +101,28 @@ export class SnowBot {
     this.fx = options.fx || null;
     this.sfx = options.sfx || null;
     this.spawnPoint = { x: options.spawn?.x ?? SPAWN.x, z: options.spawn?.z ?? SPAWN.z };
-    this.name = options.name || 'Снеговик-боец';
+    /** 'ally' | 'enemy' — свои не бьют своих, снежки летят только в чужих. */
+    this.team = options.team === TEAM_ALLY ? TEAM_ALLY : TEAM_ENEMY;
+    this.name = options.name
+      || (this.team === TEAM_ALLY ? 'Снеговик-боец' : 'Снеговик-враг');
+    this.colors = TEAM_COLORS[this.team];
+    /** Дальность поиска цели. */
+    this.targetRange = options.targetRange ?? 62;
+    /** Куда идти, если врагов рядом нет. */
+    this.objective = options.objective || { x: 0, z: this.team === TEAM_ALLY ? 30 : 10 };
+    /** Текущая цель: { position, velocity, alive, team, kind }. */
+    this.target = null;
+    /** Секунд ослепления снегом в лицо. */
+    this.blindT = 0;
+    /** Насколько далеко бот от игрока — для упрощения мелких деталей. */
+    this.viewDistance = 0;
 
     this.controller = new PlayerController();
     this.controller.spawn(this.spawnPoint.x, this.spawnPoint.z);
     this.input = new BotInput();
     this.inventory = new SnowInventory();
     this.health = new Health(BOT_MAX_HP, { regenRate: 0 });
-    this.rng = mulberry32(90210);
+    this.rng = mulberry32(90210 + (options.seed ?? 0));
 
     this.yaw = Math.PI;
     this.yawGoal = this.yaw;
@@ -245,10 +264,10 @@ export class SnowBot {
     coal.emissiveColor = new Color3(0.02, 0.02, 0.03);
     coal.specularColor = new Color3(0.3, 0.3, 0.35);
 
-    const scarf = new StandardMaterial('botScarfMat', scene);
-    scarf.diffuseColor = new Color3(0.72, 0.16, 0.14);
-    scarf.emissiveColor = new Color3(0.18, 0.03, 0.03);
-    scarf.specularColor = new Color3(0.3, 0.16, 0.16);
+    const scarf = new StandardMaterial(`botScarfMat_${this.team}`, scene);
+    scarf.diffuseColor = Color3.FromHexString(this.colors.scarf);
+    scarf.emissiveColor = Color3.FromHexString(this.colors.scarf).scale(0.25);
+    scarf.specularColor = new Color3(0.3, 0.3, 0.34);
 
     const hat = new StandardMaterial('botHatMat', scene);
     hat.diffuseColor = new Color3(0.16, 0.28, 0.46);
@@ -273,43 +292,51 @@ export class SnowBot {
       return mesh;
     };
 
+    const detail = [];
+    const addDetail = (mesh) => {
+      detail.push(mesh);
+      return mesh;
+    };
+
     // Снежные комья и голова.
-    add(MeshBuilder.CreateSphere('botLower', { diameter: 0.98, segments: 12 }, scene), snow, 0, 0.5, 0);
-    add(MeshBuilder.CreateSphere('botUpper', { diameter: 0.8, segments: 12 }, scene), snow, 0, 1.16, 0);
-    add(MeshBuilder.CreateSphere('botHead', { diameter: 0.58, segments: 12 }, scene), snow, 0, 1.74, 0);
+    const bigParts = [
+      add(MeshBuilder.CreateSphere(`botLower_${this.team}`, { diameter: 0.98, segments: 12 }, scene), snow, 0, 0.5, 0),
+      add(MeshBuilder.CreateSphere(`botUpper_${this.team}`, { diameter: 0.8, segments: 12 }, scene), snow, 0, 1.16, 0),
+      add(MeshBuilder.CreateSphere(`botHead_${this.team}`, { diameter: 0.58, segments: 12 }, scene), snow, 0, 1.74, 0),
+    ];
 
     // Угольки-глаза, морковка и улыбка.
-    add(MeshBuilder.CreateSphere('botEyeL', { diameter: 0.09, segments: 6 }, scene), coal, -0.12, 1.79, 0.25);
-    add(MeshBuilder.CreateSphere('botEyeR', { diameter: 0.09, segments: 6 }, scene), coal, 0.12, 1.79, 0.25);
-    add(MeshBuilder.CreateSphere('botEyeM', { diameter: 0.07, segments: 6 }, scene), coal, 0, 1.86, 0.27);
+    addDetail(add(MeshBuilder.CreateSphere(`botEyeL_${this.team}`, { diameter: 0.09, segments: 6 }, scene), coal, -0.12, 1.79, 0.25));
+    addDetail(add(MeshBuilder.CreateSphere(`botEyeR_${this.team}`, { diameter: 0.09, segments: 6 }, scene), coal, 0.12, 1.79, 0.25));
+    addDetail(add(MeshBuilder.CreateSphere(`botEyeM_${this.team}`, { diameter: 0.07, segments: 6 }, scene), coal, 0, 1.86, 0.27));
     const nose = MeshBuilder.CreateCylinder(
-      'botNose',
+      `botNose_${this.team}`,
       { diameterTop: 0.02, diameterBottom: 0.09, height: 0.26, tessellation: 6 },
       scene,
     );
     nose.rotation.x = Math.PI / 2;
-    add(nose, carrot, 0, 1.71, 0.33);
+    addDetail(add(nose, carrot, 0, 1.71, 0.33));
     for (let i = 0; i < 3; i++) {
-      add(
+      addDetail(add(
         MeshBuilder.CreateSphere(`botCoal${i}`, { diameter: 0.07, segments: 6 }, scene),
         coal,
         0,
         1.52 - i * 0.16,
         0.35 + i * 0.02,
-      );
+      ));
     }
 
     // Шапка с полями.
     const hatMat = add(MeshBuilder.CreateCylinder(
-      'botHat',
+      `botHat_${this.team}`,
       { diameterTop: 0.34, diameterBottom: 0.44, height: 0.32, tessellation: 14 },
       scene,
     ), hat, 0, 2.02, 0);
     hatMat.rotation.z = 0.08;
-    add(MeshBuilder.CreateCylinder('botBrim', { diameter: 0.7, height: 0.06, tessellation: 18 }, scene), hat, 0, 1.88, 0);
+    add(MeshBuilder.CreateCylinder(`botBrim_${this.team}`, { diameter: 0.7, height: 0.06, tessellation: 18 }, scene), hat, 0, 1.88, 0);
 
     // Шарф.
-    const scarfMesh = MeshBuilder.CreateTorus('botScarf', { diameter: 0.56, thickness: 0.15, tessellation: 18 }, scene);
+    const scarfMesh = MeshBuilder.CreateTorus(`botScarf_${this.team}`, { diameter: 0.56, thickness: 0.15, tessellation: 18 }, scene);
     add(scarfMesh, scarf, 0, 1.44, 0);
 
     // Руки-ветки на шарнирах: правая рука делает замах.
@@ -358,13 +385,13 @@ export class SnowBot {
     this.legR = makeLeg('R');
 
     // Маячок над головой: снеговика видно из-за любого сугроба.
-    const beaconMat = new StandardMaterial('botBeaconMat', scene);
-    beaconMat.diffuseColor = new Color3(1, 0.62, 0.16);
-    beaconMat.emissiveColor = new Color3(1, 0.5, 0.06);
+    const beaconMat = new StandardMaterial(`botBeaconMat_${this.team}`, scene);
+    beaconMat.diffuseColor = Color3.FromHexString(this.colors.beacon);
+    beaconMat.emissiveColor = Color3.FromHexString(this.colors.beacon).scale(0.85);
     beaconMat.specularColor = new Color3(0, 0, 0);
     beaconMat.disableLighting = true;
     this.beacon = MeshBuilder.CreateIcoSphere(
-      'botBeacon',
+      `botBeacon_${this.team}`,
       { radius: 0.14, subdivisions: 1 },
       scene,
     );
@@ -384,7 +411,7 @@ export class SnowBot {
       mat.specularColor = new Color3(0.9, 0.95, 1);
       this.ballMaterials[kind] = mat;
     }
-    this.ballMesh = MeshBuilder.CreateIcoSphere('botBall', { radius: 0.16, subdivisions: 1 }, scene);
+    this.ballMesh = MeshBuilder.CreateIcoSphere(`botBall_${this.team}`, { radius: 0.16, subdivisions: 1 }, scene);
     this.ballMesh.material = this.ballMaterials.plain;
     this.ballMesh.isPickable = false;
     this.ballMesh.parent = this.handR;
@@ -392,8 +419,11 @@ export class SnowBot {
     parts.push(this.ballMesh);
 
     this.meshes = parts;
+    this.detailMeshes = detail;
     if (shadow) {
-      for (const mesh of parts) {
+      // Тени бросают только три крупных кома: девятнадцать снеговиков
+      // с полным набором кастеров утопили бы карту теней.
+      for (const mesh of bigParts) {
         try {
           shadow.addShadowCaster(mesh);
         } catch {
@@ -414,7 +444,8 @@ export class SnowBot {
       {
         kind: 'actor',
         actor: 'bot',
-        faction: 'bot',
+        target: this,
+        faction: this.team,
         x: p.x,
         y: p.y + 0.55,
         z: p.z,
@@ -424,7 +455,8 @@ export class SnowBot {
       {
         kind: 'actor',
         actor: 'bot',
-        faction: 'bot',
+        target: this,
+        faction: this.team,
         x: p.x,
         y: p.y + 1.73,
         z: p.z,
@@ -479,6 +511,21 @@ export class SnowBot {
     this._burst(1.0, 18, false);
   }
 
+  /** Снег в лицо: прицел плывёт, точность падает. */
+  blindBy(seconds = 1.5) {
+    this.blindT = Math.max(this.blindT, seconds);
+    this.activity = 'снег в глазах';
+  }
+
+  /** Мелкие детали (угольки, морковка, глаза) — только вблизи. */
+  setViewDistance(distance) {
+    this.viewDistance = distance;
+    const detail = distance < 55 && this.health.alive;
+    if (detail === this._detailOn) return;
+    this._detailOn = detail;
+    for (const mesh of this.detailMeshes || []) mesh.setEnabled(detail);
+  }
+
   _burst(height, count, big) {
     if (!this.fx) return;
     const p = this.controller.position;
@@ -498,7 +545,33 @@ export class SnowBot {
 
   // ------------------------------------------------------------------ кадр
 
-  update(dt, target = null) {
+  /** Выбрать, в кого воевать: ближайший чужой, с приоритетом текущей цели. */
+  pickTarget(targets) {
+    const list = Array.isArray(targets) ? targets : targets ? [targets] : [];
+    const p = this.controller.position;
+    let best = null;
+    let bestScore = Infinity;
+
+    for (const actor of list) {
+      if (!actor || !actor.position || !actor.alive) continue;
+      if (actor.team === this.team) continue;
+      const d = Math.hypot(actor.position.x - p.x, actor.position.z - p.z);
+      if (d > this.targetRange) continue;
+      // Свои боты важнее игрока: игрока не должны фокусить все десять.
+      let score = d;
+      if (actor.kind === 'player') score += 10;
+      if (actor === this.target) score -= 14;
+      if (score < bestScore) {
+        bestScore = score;
+        best = actor;
+      }
+    }
+    if (best) this.target = best;
+    else if (!this.target || !this.target.alive) this.target = null;
+    return this.target;
+  }
+
+  update(dt, targets = null) {
     this.time += dt;
     this.input.endFrame();
     this.health.update(dt);
@@ -508,6 +581,7 @@ export class SnowBot {
     this.kickCd = Math.max(0, this.kickCd - dt);
     this.kickAnimT = Math.max(0, this.kickAnimT - dt);
     this.throwAnimT = Math.max(0, this.throwAnimT - dt);
+    this.blindT = Math.max(0, this.blindT - dt);
 
     if (!this.health.alive) {
       this.respawnT = Math.max(0, this.respawnT - dt);
@@ -519,7 +593,10 @@ export class SnowBot {
     }
 
     this.itemCooldown = Math.max(0, this.itemCooldown - dt);
-    this._targetPos = target && target.position ? target.position : null;
+
+    const list = Array.isArray(targets) ? targets : targets ? [targets] : [];
+    this.pickTarget(list);
+    this._targetPos = this.target && this.target.position ? this.target.position : null;
 
     // Первые секунды после старта — просто стоит и машет: дай себя найти.
     if (this.greetT > 0) {
@@ -544,7 +621,7 @@ export class SnowBot {
       return;
     }
 
-    this._think(dt, target);
+    this._think(dt);
 
     this.controller.load = this.inventory.load;
     this.controller.actionSlow = this.scoopPose ? 0.7 : this.goal?.type === 'pack' ? 0.86 : 1;
@@ -556,7 +633,7 @@ export class SnowBot {
 
   // ------------------------------------------------------------------ мозги
 
-  _think(dt, target) {
+  _think(dt) {
     this.scoopPose = false;
     this.input.set('KeyW', false);
     this.input.set('ShiftLeft', false);
@@ -567,7 +644,7 @@ export class SnowBot {
     const p = this.controller.position;
     const tp = this._targetPos;
     const dist = tp ? Math.hypot(tp.x - p.x, tp.z - p.z) : Infinity;
-    const canFight = Boolean(target && target.alive && dist < ENGAGE_RANGE);
+    const canFight = Boolean(this.target && this.target.alive && dist < ENGAGE_RANGE);
 
     // Горсть снега в лицо — когда игрок подошёл совсем близко.
     if (
@@ -576,7 +653,7 @@ export class SnowBot {
       dist < 8 &&
       this.inventory.snow >= LOOSE_SNOW + 2
     ) {
-      this._throwLoose(target);
+      this._throwLoose();
     }
 
     if (!this.goal) {
@@ -587,7 +664,7 @@ export class SnowBot {
 
     // Если игрок ушёл далеко, а снежок уже в руке — сначала сближаемся, но
     // снежок не бросаем в пустоту.
-    const finished = this._runGoal(this.goal, dt, target, dist);
+    const finished = this._runGoal(this.goal, dt, dist);
     if (finished) this.goal = null;
   }
 
@@ -595,7 +672,7 @@ export class SnowBot {
     const inv = this.inventory;
     if (inv.hasBall) return { type: 'throw' };
 
-    // Ушёл далеко от игрока — сначала догоняет, чтобы бой был бой.
+    // Врага не видно или он далеко — сначала сближение с ним.
     if (dist > 42) return { type: 'approach' };
 
     // Сначала подбирает то, что уже лежит рядом (осколок льда или камешек),
@@ -618,7 +695,7 @@ export class SnowBot {
     return { type: 'snow' };
   }
 
-  _runGoal(goal, dt, target, dist) {
+  _runGoal(goal, dt, dist) {
     if (!goal) return true;
     switch (goal.type) {
       case 'approach':
@@ -632,18 +709,23 @@ export class SnowBot {
       case 'pack':
         return this._goalPack(dt);
       case 'throw':
-        return this._goalThrow(dt, target, dist);
+        return this._goalThrow(dt, dist);
       default:
         return true;
     }
   }
 
   _goalApproach(dt, dist) {
-    const tp = this._targetPos;
-    this.activity = 'идёт к тебе';
-    if (!tp || this.goalTime > 30) return true;
-    if (dist < 26) return true;
-    this._moveTo(tp.x, tp.z, dt, 9, true);
+    this.activity = this._targetPos ? 'идёт к врагу' : 'идёт на позицию';
+    if (this.goalTime > 30) return true;
+    if (this._targetPos && dist < 26) return true;
+    // Врага не видно — идём на общий рубеж команды, а не стоим столбом.
+    const dest = this._targetPos || this.objective;
+    if (!dest) return true;
+    const p = this.controller.position;
+    const left = Math.hypot(dest.x - p.x, dest.z - p.z);
+    if (left < 4) return true;
+    this._moveTo(dest.x, dest.z, dt, 4, true);
     return false;
   }
 
@@ -772,7 +854,7 @@ export class SnowBot {
     this._burst(1.45, Math.round(3 + charge * 4), false);
   }
 
-  _goalThrow(dt, target, dist) {
+  _goalThrow(dt, dist) {
     const ball = this.inventory.ball;
     if (!ball) return true;
     const def = SNOW_KINDS[ball.kind] || SNOW_KINDS.plain;
@@ -780,7 +862,7 @@ export class SnowBot {
     if (this.goalTime > 7) return true;
 
     const tp = this._targetPos;
-    const hasTarget = Boolean(target && target.alive && tp);
+    const hasTarget = Boolean(this.target && this.target.alive && tp);
     if (!hasTarget) {
       // Игрок сбит: спокойно подходит, снежок держит наготове.
       if (tp) this._moveTo(tp.x, tp.z, dt, 9, false);
@@ -803,24 +885,25 @@ export class SnowBot {
     this.windup = Math.min(1, this.windup + dt / WINDUP_TIME);
     const want = clamp(0.5 + dist / 40, 0, 1);
     if (this.throwCd <= 0 && this.windup >= want) {
-      this._releaseThrow(target);
+      this._releaseThrow();
       return true;
     }
     return false;
   }
 
-  _releaseThrow(target) {
+  _releaseThrow() {
     const ball = this.inventory.takeBall();
     if (!ball) return;
     const origin = this._handOrigin().clone();
-    const dir = this._aimAt(target, ball.kind, origin);
+    const dir = this._aimAt(this.target, ball.kind, origin);
     if (this.snowballs) {
       this.snowballs.throwBall(origin, dir, {
         kind: ball.kind,
         charge: ball.pack,
         windup: this.windup,
         spread: 0.035,
-        faction: 'bot',
+        faction: this.team,
+        thrower: this,
       });
     }
     if (this.sfx) this.sfx.whoosh(0.4 + this.windup * 0.5);
@@ -831,8 +914,8 @@ export class SnowBot {
     this._burst(1.4, 5, false);
   }
 
-  _throwLoose(target) {
-    if (!target || !this._targetPos) return;
+  _throwLoose() {
+    if (!this._targetPos) return;
     const p = this.controller.position;
     const dx = this._targetPos.x - p.x;
     const dz = this._targetPos.z - p.z;
@@ -849,7 +932,8 @@ export class SnowBot {
         charge: 0.3,
         windup: 0.35,
         spread: 0.06,
-        faction: 'bot',
+        faction: this.team,
+        thrower: this,
       });
     }
     this.inventory.spend(LOOSE_SNOW);
@@ -861,14 +945,19 @@ export class SnowBot {
 
   /** Баллистическое прицеливание с упреждением по скорости игрока. */
   _aimAt(target, kind, origin) {
+    if (!target || !target.position) {
+      this._aimDir.set(0, 0.1, 1).normalize();
+      return this._aimDir;
+    }
     const def = SNOW_KINDS[kind] || SNOW_KINDS.plain;
     const speed = kindSpeed(kind, this.windup);
     const point = this._aimPoint;
     point.copyFrom(target.position);
     point.y += 1.15;
 
-    // Снеговик не снайпер: рука всё-таки из веток.
-    const jitter = 0.16 + this.rng() * 0.42;
+    // Снеговик не снайпер: рука всё-таки из веток. А со снегом в глазах — совсем беда.
+    const blind = 1 + this.blindT * 1.6;
+    const jitter = (0.16 + this.rng() * 0.42) * blind;
     point.x += (this.rng() - 0.5) * 2 * jitter;
     point.z += (this.rng() - 0.5) * 2 * jitter;
     point.y += (this.rng() - 0.5) * jitter;
