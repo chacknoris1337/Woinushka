@@ -130,6 +130,8 @@ export class GameSession {
 
   begin() {
     this.active = true;
+    // Снеговик стоит перед игроком и машет первые секунды — его видно сразу.
+    if (this.bot) this.bot.greet(3.4);
     // Без этого флага Input игнорирует клавиши и мышь — играть нельзя.
     this.input.active = true;
     this.hud.show();
