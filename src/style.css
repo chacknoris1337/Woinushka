@@ -1138,3 +1138,101 @@ kbd {
   z-index: 20;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
+
+/* ---------- большой баннер о снеговике и устаревшая страница ---------- */
+
+.bot-intro {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 22px;
+  border-radius: 16px;
+  background: rgba(10, 22, 36, 0.78);
+  border: 1px solid rgba(255, 200, 110, 0.55);
+  box-shadow: 0 18px 40px rgba(3, 10, 20, 0.5);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 6;
+  animation: bot-intro-in 0.35s ease-out;
+}
+
+@keyframes bot-intro-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+.bot-intro b {
+  font-size: 16px;
+  letter-spacing: 0.18em;
+  color: #ffd9a1;
+}
+
+.bot-intro span {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+}
+
+.bot-intro em {
+  font-style: normal;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: rgba(226, 244, 255, 0.72);
+  text-transform: uppercase;
+}
+
+.bot-intro.bad {
+  border-color: rgba(255, 110, 110, 0.8);
+  background: rgba(64, 12, 16, 0.82);
+}
+
+.bot-intro.bad b {
+  color: #ff9d9d;
+}
+
+.stale-banner {
+  position: absolute;
+  left: 50%;
+  top: 22px;
+  transform: translateX(-50%);
+  max-width: min(560px, 92vw);
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: rgba(120, 62, 10, 0.95);
+  border: 1px solid rgba(255, 190, 90, 0.85);
+  color: #fff4e2;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  z-index: 30;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+.stale-banner b {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.stale-banner span {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.cta.small {
+  padding: 8px 18px;
+  font-size: 11px;
+}
