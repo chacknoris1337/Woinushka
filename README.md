@@ -101,12 +101,16 @@ npm install
 npm run dev      # http://localhost:5173
 ```
 
-Сборка и предпросмотр production-версии:
+Сборка и предпросмотр production-версии (статичный сервер):
 
 ```bash
-npm run build
-npm run preview
+npm run build      # собирает dist/
+npm run preview    # http://localhost:4173 — статика из dist/, без vite-дев-режима
 ```
+
+`dist/` — обычная статика (`index.html` + `assets/` + `version.json`), её можно положить
+на любой веб-сервер. Заголовки `no-store` отдаёт только `preview`, сам билд от них не зависит.
+Проверить статику можно и любым внешним сервером: `python3 -m http.server 8080 --directory dist`.
 
 ## Тесты
 
