@@ -1572,6 +1572,8 @@ console.log('\n--- полигон: 60 секунд матча ---');
   const chargeFrames = new Map(arena.map((b) => [b, 0]));
   const far = new Map(arena.map((b) => [b, 0]));
   const far15 = new Map(arena.map((b) => [b, 0]));
+  const far5 = new Map(arena.map((b) => [b, 0]));
+  const far10 = new Map(arena.map((b) => [b, 0]));
   for (let i = 0; i < 60 * 60; i++) {
     session.update(1 / 60);
     for (const b of arena) {
@@ -1580,6 +1582,8 @@ console.log('\n--- полигон: 60 секунд матча ---');
       if (b.goal && b.goal.type === 'charge') chargeFrames.set(b, chargeFrames.get(b) + 1);
       const sp = spawnOf.get(b);
       far.set(b, Math.max(far.get(b), Math.hypot(b.position.x - sp.x, b.position.z - sp.z)));
+      if (i === 60 * 5 - 1) far5.set(b, Math.hypot(b.position.x - sp.x, b.position.z - sp.z));
+      if (i === 60 * 10 - 1) far10.set(b, Math.hypot(b.position.x - sp.x, b.position.z - sp.z));
       if (i === 60 * 15 - 1) far15.set(b, Math.hypot(b.position.x - sp.x, b.position.z - sp.z));
     }
   }
@@ -1603,7 +1607,11 @@ console.log('\n--- полигон: 60 секунд матча ---');
   const frozenBricks = sum((b) => b.stats.frozenBricks);
   const chargeTotal = sum((b) => chargeFrames.get(b));
 
+  const leftAt5 = arena.filter((b) => far5.get(b) > 8).length;
+  const leftAt10 = arena.filter((b) => far10.get(b) > 10).length;
   const leftAt15 = arena.filter((b) => far15.get(b) > 12).length;
+  check('стартовое кольцо рассыпается за первые секунды', leftAt5 >= 15 && leftAt10 >= 16,
+    `через 5 с — ${leftAt5}/19 дальше 8 м, через 10 с — ${leftAt10}/19`);
   check('через 15 секунд бойцы уже ушли от стартовой точки', leftAt15 >= 15,
     `${leftAt15}/19 дальше 12 м от своей точки на 15-й секунде`);
   check('бойцы расходятся по всей карте', beyond20 >= 16 && beyond40 >= 7,
