@@ -48,7 +48,7 @@ const botIntroEl = document.getElementById('botIntro');
 const rosterNoteEl = document.getElementById('rosterNote');
 
 /** Номер сборки. Меняется вместе с public/version.json — по нему ловим кэш. */
-const BUILD = 16;
+const BUILD = 17;
 const botMarkerEl = document.getElementById('botMarker');
 const botMarkerDistEl = document.getElementById('botMarkerDist');
 
@@ -76,7 +76,7 @@ async function checkVersion() {
     const text = document.getElementById('staleText');
     if (text) {
       text.textContent =
-        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой бойцы бьют по зонам, а свои подсвечены синим. `
+        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой снег в руках больше не закрывает обзор. `
         + 'Страница обновится сама через несколько секунд.';
     }
     staleBanner.classList.remove('hidden');

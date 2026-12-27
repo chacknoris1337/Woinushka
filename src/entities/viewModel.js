@@ -134,13 +134,14 @@ export class ViewModel {
   _buildPile() {
     const pile = new TransformNode('vmPile', this.scene);
     pile.parent = this.root;
+    // Куча снега в руках: компактная и низкая — обзор боя она не закрывает.
     const blobs = [
-      [0, 0, 0, 0.22],
-      [0.1, 0.04, 0.02, 0.17],
-      [-0.11, 0.02, 0.01, 0.16],
-      [0.02, 0.11, -0.01, 0.15],
-      [-0.03, -0.03, 0.08, 0.14],
-      [0.08, -0.02, -0.07, 0.13],
+      [0, 0, 0, 0.098],
+      [0.072, 0.026, 0.02, 0.078],
+      [-0.078, 0.014, 0.01, 0.074],
+      [0.012, 0.052, -0.01, 0.068],
+      [-0.02, -0.028, 0.05, 0.062],
+      [0.056, -0.02, -0.045, 0.058],
     ];
     for (const [x, y, z, d] of blobs) {
       const blob = MeshBuilder.CreateSphere('vmPileBlob', { diameter: d * 2, segments: 8 }, this.scene);
@@ -150,7 +151,7 @@ export class ViewModel {
       blob.parent = pile;
       this._register(blob);
     }
-    pile.position.set(0, -0.22, 0.5);
+    pile.position.set(0, -0.26, 0.6);
     this.pile = pile;
     pile.setEnabled(false);
   }
@@ -416,9 +417,14 @@ export class ViewModel {
     const pileVisible = load > 0.02 && !packing && !hasBall && windup === 0;
     this.pile.setEnabled(pileVisible);
     if (pileVisible) {
-      const size = 0.55 + 0.85 * Math.sqrt(load);
+      const size = 0.45 + 0.45 * Math.sqrt(load);
       this.pile.scaling.setAll(size);
-      this.pile.position.set((lx + rx) * 0.5, (ly + ry) * 0.5 + 0.1, (lz + rz) * 0.5 + 0.04);
+      // Ниже и дальше от глаз: снег лежит в руках у нижней кромки экрана.
+      this.pile.position.set(
+        (lx + rx) * 0.5,
+        (ly + ry) * 0.5 - 0.1,
+        (lz + rz) * 0.5 + 0.16,
+      );
       this.pile.rotation.y += dt * 0.25;
     }
 
@@ -428,7 +434,7 @@ export class ViewModel {
     if (showBall) {
       const density = packing ? this.charge : this.ball.pack;
       const ballKind = packing ? this.kind : this.ball.kind;
-      const radius = 0.055 + 0.085 * density;
+      const radius = 0.05 + 0.075 * density;
       this.ballMesh.scaling.setAll(radius * 2);
       this.ballMesh.material = this.ballMaterials[ballKind] || this.ballMaterials.plain;
       const bias = windup * 0.7;

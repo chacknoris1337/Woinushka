@@ -2218,6 +2218,54 @@ console.log('\n--- синяя обводка своих ---');
   for (const b of roster3) b.dispose();
 }
 
+
+console.log('\n--- куча снега в руках не закрывает обзор ---');
+{
+  const base = { mode: 'idle', charge: 0, windup: 0, kind: 'plain', item: null, ball: null };
+  // Куча висит на руках в координатах камеры: считаем её углы прямо по числам.
+  const measurePile = (load) => {
+    viewModel.sync({ ...base, load });
+    viewModel.update(1 / 60);
+    const pile = viewModel.pile;
+    const k = pile.scaling.x;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let maxX = 0;
+    let zRef = 0;
+    for (const blob of pile.getChildMeshes()) {
+      const ext = blob.getBoundingInfo().boundingBox.extendSize;
+      const cy = pile.position.y + blob.position.y * k;
+      const cyHalf = ext.y * blob.scaling.y * k;
+      minY = Math.min(minY, cy - cyHalf);
+      maxY = Math.max(maxY, cy + cyHalf);
+      maxX = Math.max(maxX, Math.abs(pile.position.x + blob.position.x * k) + ext.x * blob.scaling.x * k);
+      zRef = Math.max(zRef, pile.position.z + blob.position.z * k);
+    }
+    const deg = (y) => (Math.atan2(y, zRef) * 180) / Math.PI;
+    return { minY, maxY, maxX, zRef, top: deg(maxY), height: deg(maxY) - deg(minY), width: deg(maxX) * 2 };
+  };
+
+  const full = measurePile(1);
+
+  check('куча снега видна в руках', viewModel.pile.isEnabled());
+  check('куча снега не лезет к прицелу', full.top < -12,
+    `верх кучи на ${full.top.toFixed(1)}° ниже центра, прицел — 0°`);
+  check('куча снега занимает нижнюю часть экрана', full.height > 7 && full.height < 22,
+    `по высоте ${full.height.toFixed(1)}° при поле зрения ${((cameraRig.camera.fov * 180) / Math.PI).toFixed(0)}°`);
+  check('куча не шире половины экрана', full.width < 60,
+    `${full.width.toFixed(1)}° по ширине`);
+  check('куча стоит перед глазами, а не в них', full.zRef > 0.4,
+    `${full.zRef.toFixed(2)} м от камеры`);
+
+  const light = measurePile(0.2);
+  check('мало снега — куча меньше', light.height < full.height && light.top < -12,
+    `${light.height.toFixed(1)}° против ${full.height.toFixed(1)}°`);
+
+  viewModel.sync({ ...base, load: 0 });
+  viewModel.update(1 / 60);
+  check('пустые руки — кучи нет', !viewModel.pile.isEnabled());
+}
+
 console.log('\n--- предметы в руках ---');
 {
   const base = { mode: 'idle', charge: 0, windup: 0, load: 0, kind: 'plain', ball: null };
