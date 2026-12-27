@@ -216,10 +216,37 @@ export class Menu {
         perks.appendChild(item);
       }
 
-      card.append(head, text, perks);
+      // Миниатюра: тот же боец, снятый маленькой камерой (придёт из main.js).
+      const thumb = document.createElement('div');
+      thumb.className = 'class-thumb';
+      thumb.dataset.class = id;
+      thumb.setAttribute('aria-hidden', 'true');
+
+      const body = document.createElement('div');
+      body.className = 'class-body';
+      body.append(head, text, perks);
+
+      card.append(thumb, body);
       card.addEventListener('click', () => this.setClass(id));
       this.classList.appendChild(card);
       this.classButtons.set(id, card);
+    }
+  }
+
+  /**
+   * Поставить миниатюры классов: { id: 'data:image/png;base64,...' }.
+   * Без картинок карточки остаются текстовыми — вёрстка та же.
+   */
+  setThumbnails(map) {
+    if (!map) return;
+    this.thumbnails = { ...(this.thumbnails || {}), ...map };
+    for (const [id, url] of Object.entries(this.thumbnails)) {
+      const card = this.classButtons.get(id);
+      const thumb = card?.querySelector('.class-thumb');
+      if (!thumb || !url) continue;
+      thumb.style.backgroundImage = `url(${url})`;
+      thumb.classList.add('has-art');
+      card.classList.add('has-thumb');
     }
   }
 

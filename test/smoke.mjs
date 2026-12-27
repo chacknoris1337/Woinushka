@@ -143,6 +143,8 @@ const { ALLY_BOTS, ENEMY_BOTS, TEAM_ALLY, TEAM_ENEMY } = await import('../src/ga
 const { CLASS_DEFS, CLASS_IDS, classDef } = await import('../src/gameplay/classes.js');
 const { SKINS, skinById } = await import('../src/gameplay/skins.js');
 const { Structures } = await import('../src/gameplay/structures.js');
+const { ZONE_MULT, zoneMul } = await import('../src/gameplay/combat.js');
+const { renderClassThumbnails } = await import('../src/ui/classThumbnails.js');
 
 const checks = [];
 function check(name, condition, detail = '') {
@@ -1525,10 +1527,11 @@ console.log('\n--- матч 10 на 10 ---');
   check('враги идут в бой без команды', advanced >= 5, `${advanced} из 10 пошли вперёд`);
 
   // Живой бой: все девятнадцать двигаются, бросают и уворачиваются.
+  // Бойцы расходятся по карте, поэтому на сближение и первые броски нужно время.
   session.reset();
   const watched = new Map(roster.map((b) => [b, { moved: 0, throws: 0, dodges: 0, air: 0 }]));
   let everyoneMoved = true;
-  for (let i = 0; i < 60 * 12; i++) {
+  for (let i = 0; i < 60 * 24; i++) {
     const before = roster.map((b) => ({ x: b.position.x, z: b.position.z }));
     session.update(1 / 60);
     roster.forEach((b, k) => {
@@ -1568,6 +1571,7 @@ console.log('\n--- полигон: 60 секунд матча ---');
   const dodgeFrames = new Map(arena.map((b) => [b, 0]));
   const chargeFrames = new Map(arena.map((b) => [b, 0]));
   const far = new Map(arena.map((b) => [b, 0]));
+  const far15 = new Map(arena.map((b) => [b, 0]));
   for (let i = 0; i < 60 * 60; i++) {
     session.update(1 / 60);
     for (const b of arena) {
@@ -1576,6 +1580,7 @@ console.log('\n--- полигон: 60 секунд матча ---');
       if (b.goal && b.goal.type === 'charge') chargeFrames.set(b, chargeFrames.get(b) + 1);
       const sp = spawnOf.get(b);
       far.set(b, Math.max(far.get(b), Math.hypot(b.position.x - sp.x, b.position.z - sp.z)));
+      if (i === 60 * 15 - 1) far15.set(b, Math.hypot(b.position.x - sp.x, b.position.z - sp.z));
     }
   }
   const sum = (fn) => arena.reduce((acc, b) => acc + fn(b), 0);
@@ -1598,6 +1603,9 @@ console.log('\n--- полигон: 60 секунд матча ---');
   const frozenBricks = sum((b) => b.stats.frozenBricks);
   const chargeTotal = sum((b) => chargeFrames.get(b));
 
+  const leftAt15 = arena.filter((b) => far15.get(b) > 12).length;
+  check('через 15 секунд бойцы уже ушли от стартовой точки', leftAt15 >= 15,
+    `${leftAt15}/19 дальше 12 м от своей точки на 15-й секунде`);
   check('бойцы расходятся по всей карте', beyond20 >= 16 && beyond40 >= 7,
     `${beyond20}/19 дальше 20 м от точки, ${beyond40} — дальше 40 м`);
   check('бойцы бегут, а не ходят', runs >= arena.length * 60 * 60 * 0.15,
@@ -2101,6 +2109,139 @@ console.log('\n--- классы и скины у ботов ---');
   for (const b of arena) b.dispose();
 }
 
+
+// ---------------------------------------------------------------------------
+console.log('\n--- урон и зоны попадания ---');
+{
+  check('снежок бьёт сильнее, чем раньше',
+    kindDamage('plain', 1) >= 24 && kindDamage('ice', 1) >= 70 && kindDamage('stone', 1) >= 50,
+    `снежок ${kindDamage('plain', 1)} · лёд ${kindDamage('ice', 1)} · камень ${kindDamage('stone', 1)}`);
+  check('по голове больнее, по ногам слабее',
+    ZONE_MULT.head > 1 && ZONE_MULT.body === 1 && ZONE_MULT.legs < 1,
+    `голова ×${ZONE_MULT.head}, корпус ×${ZONE_MULT.body}, ноги ×${ZONE_MULT.legs}`);
+  check('неизвестная зона считается корпусом', zoneMul('чепуха') === 1 && zoneMul() === 1);
+
+  const zoned = new SnowBot(scene, {
+    supplies,
+    world,
+    snowballs,
+    fx,
+    sfx,
+    team: TEAM_ALLY,
+    spawn: { x: 6, z: 9 },
+    seed: 77,
+  });
+  const zones = zoned.hitboxes().map((h) => h.zone);
+  check('у бойца три зоны попадания',
+    zones.includes('head') && zones.includes('body') && zones.includes('legs'), zones.join(', '));
+
+  session.bots.length = 0;
+  session.bots.push(zoned);
+  session.reset();
+  const hitZone = (zone) => ({
+    type: 'actor',
+    actor: 'bot',
+    kind: 'ice',
+    damage: 30,
+    faction: TEAM_ALLY,
+    thrower: 'player',
+    zone,
+    collider: {
+      kind: 'actor', actor: 'bot', target: zoned, faction: zoned.team, zone, ref: zoned.health,
+    },
+    position: zoned.position.clone(),
+  });
+
+  zoned.health.revive();
+  session._onImpact(hitZone('body'));
+  const bodyLost = BOT_MAX_HP - zoned.health.hp;
+  zoned.health.revive();
+  session._onImpact(hitZone('head'));
+  const headLost = BOT_MAX_HP - zoned.health.hp;
+  zoned.health.revive();
+  session._onImpact(hitZone('legs'));
+  const legsLost = BOT_MAX_HP - zoned.health.hp;
+
+  check('попадание в голову снимает больше, чем в корпус', headLost > bodyLost,
+    `голова −${headLost}, корпус −${bodyLost}`);
+  check('попадание по ногам снимает меньше', legsLost < bodyLost,
+    `ноги −${legsLost}, корпус −${bodyLost}`);
+  check('в голову всплывает подпись',
+    hudCalls.pops.some((p) => p.includes('в голову')), hudCalls.pops.slice(-1)[0]);
+
+  // Снежок сам приносит зону из хитбокса, а не выдумывает её.
+  lastHit = null;
+  const prevOnHit = snowballs.onHit;
+  snowballs.onHit = (info) => {
+    lastHit = info;
+    prevOnHit(info);
+  };
+  const headBox = zoned.hitboxes().find((h) => h.zone === 'head');
+  snowballs.throwBall(
+    new Vector3(headBox.x, headBox.y, headBox.z - 1.4),
+    new Vector3(0, 0.05, 1).normalize(),
+    { kind: 'plain', charge: 0.7, windup: 0.7, faction: TEAM_ENEMY, thrower: 'test' },
+  );
+  simulate(1.2, zoned.hitboxes());
+  snowballs.onHit = prevOnHit;
+  check('снежок приносит зону попадания', lastHit?.zone === 'head', `зона ${lastHit?.zone}`);
+
+  session.bots.length = 0;
+  session.reset();
+  zoned.dispose();
+}
+
+console.log('\n--- синяя обводка своих ---');
+{
+  const roster3 = createMatchBots(scene, { supplies, world, snowballs, fx, sfx });
+  const ally = roster3.find((b) => b.team === TEAM_ALLY);
+  const foe = roster3.find((b) => b.team === TEAM_ENEMY);
+  const blue = (hex) => hex.b > 0.85 && hex.r < 0.45;
+  check('свои в синей обводке',
+    ally.meshes.some((m) => m.renderOutline && blue(m.outlineColor)),
+    `обведено ${ally.meshes.filter((m) => m.renderOutline).length} частей`);
+  check('обводка идёт по корпусу и голове',
+    ally.meshes.some((m) => m.name.startsWith('fighterTorso') && m.renderOutline)
+    && ally.meshes.some((m) => m.name.startsWith('fighterHead') && m.renderOutline));
+  check('врагов обводка не выдаёт', foe.meshes.every((m) => !m.renderOutline));
+  const plain = new SnowBot(scene, { team: TEAM_ALLY, outline: false });
+  check('обводку можно выключить', plain.meshes.every((m) => !m.renderOutline));
+  plain.dispose();
+  for (const b of roster3) b.dispose();
+}
+
+console.log('\n--- предметы в руках ---');
+{
+  const base = { mode: 'idle', charge: 0, windup: 0, load: 0, kind: 'plain', ball: null };
+  viewModel.sync({ ...base, item: 'ice' });
+  viewModel.update(1 / 60);
+  check('осколок льда виден в руке от первого лица',
+    viewModel.iceShard.isEnabled() && !viewModel.pebble.isEnabled());
+  check('осколок собран из нескольких кристаллов',
+    viewModel.iceShard.getChildMeshes().length >= 5,
+    `${viewModel.iceShard.getChildMeshes().length} частей`);
+  check('осколок светится льдом',
+    Boolean(viewModel.shardMaterial) && viewModel.shardMaterial.emissiveColor.b > 0.6,
+    viewModel.shardMaterial?.emissiveColor.b.toFixed(2));
+
+  viewModel.sync({ ...base, item: 'stone' });
+  viewModel.update(1 / 60);
+  check('камешек виден в руке от первого лица',
+    viewModel.pebble.isEnabled() && !viewModel.iceShard.isEnabled());
+  check('камешек лежит со снежной шапкой',
+    viewModel.pebble.getChildMeshes().some((m) => m.name.startsWith('vmPebbleCap')));
+
+  viewModel.sync({ ...base, item: null });
+  viewModel.update(1 / 60);
+  check('пустые руки скрывают предметы',
+    !viewModel.iceShard.isEnabled() && !viewModel.pebble.isEnabled());
+}
+
+console.log('\n--- миниатюры классов ---');
+{
+  const art = renderClassThumbnails();
+  check('миниатюры классов не роняют игру', art !== null && typeof art === 'object');
+}
 console.log('\n--- render ---');
 let renderError = null;
 try {

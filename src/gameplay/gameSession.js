@@ -29,6 +29,7 @@ import {
   PLAYER_MAX_HP,
   PLAYER_REGEN_DELAY,
   PLAYER_REGEN_RATE,
+  zoneMul,
 } from './combat.js';
 
 /** Сколько снега уходит на горсть, которую кидают в лицо. */
@@ -749,6 +750,7 @@ export class GameSession {
         y: p.y + 1.05,
         z: p.z,
         radius: 0.44,
+        zone: 'body',
         ref: this.health,
       },
       {
@@ -760,6 +762,7 @@ export class GameSession {
         y: p.y + 1.62,
         z: p.z,
         radius: 0.3,
+        zone: 'head',
         ref: this.health,
       },
     ];
@@ -1145,11 +1148,12 @@ export class GameSession {
   // ------------------------------------------------------------------ урон
 
   /** Снежок прилетел в игрока. */
-  _hurtPlayer(damage) {
+  _hurtPlayer(damage, zone = 'body') {
     if (this.downed || !this.health.alive) return 0;
     const applied = this.health.damage(damage);
     if (!applied) return 0;
 
+    if (zone === 'head') this.hud.popup(`−${Math.round(applied)} в голову`, 'dmg');
     this.hud.hurt(applied);
     this.sfx.hurt();
     this.cameraRig.kickDip = Math.max(this.cameraRig.kickDip, 0.1 + Math.min(0.25, applied / 120));
@@ -1204,16 +1208,18 @@ export class GameSession {
   /** Снежок попал в бойца. */
   _damageBot(bot, info) {
     if (!bot || !bot.alive) return;
-    const applied = bot.takeHit(info.damage || 0);
+    const zone = info.zone || 'body';
+    const applied = bot.takeHit((info.damage || 0) * zoneMul(zone));
     if (!applied) return;
+    const head = zone === 'head';
 
     const byPlayer = info.thrower === 'player';
     if (byPlayer) {
       this.stats.hits++;
       this.stats.damage += applied;
-      this.hud.hit(applied >= 24);
-      this.hud.popup(`−${applied}`, 'dmg');
-      this.sfx.hit(applied >= 24);
+      this.hud.hit(applied >= 24 || head);
+      this.hud.popup(head ? `−${Math.round(applied)} в голову` : `−${Math.round(applied)}`, 'dmg');
+      this.sfx.hit(applied >= 24 || head);
     }
 
     if (!bot.alive) {
@@ -1311,7 +1317,7 @@ export class GameSession {
           hud.popup('снег в лицо');
           return;
         }
-        this._hurtPlayer(info.damage);
+        this._hurtPlayer(info.damage * zoneMul(info.zone), info.zone);
       }
     }
 

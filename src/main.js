@@ -27,6 +27,7 @@ import { createMatchBots } from './gameplay/match.js';
 import { SnowBot } from './entities/snowBot.js';
 import { Hud } from './ui/hud.js';
 import { Menu } from './ui/menu.js';
+import { renderClassThumbnails } from './ui/classThumbnails.js';
 import { projectPoint } from './ui/targetMarker.js';
 
 // ---------------------------------------------------------------------------
@@ -47,7 +48,7 @@ const botIntroEl = document.getElementById('botIntro');
 const rosterNoteEl = document.getElementById('rosterNote');
 
 /** Номер сборки. Меняется вместе с public/version.json — по нему ловим кэш. */
-const BUILD = 15;
+const BUILD = 16;
 const botMarkerEl = document.getElementById('botMarker');
 const botMarkerDistEl = document.getElementById('botMarkerDist');
 
@@ -75,7 +76,7 @@ async function checkVersion() {
     const text = document.getElementById('staleText');
     if (text) {
       text.textContent =
-        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой бойцы играют классами и скинами. `
+        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой бойцы бьют по зонам, а свои подсвечены синим. `
         + 'Страница обновится сама через несколько секунд.';
     }
     staleBanner.classList.remove('hidden');
@@ -288,6 +289,17 @@ function menuApply(selection) {
   preview?.root?.setEnabled(!session.active);
 }
 
+// Миниатюры классов: пять кадров маленькой камерой. Тяжёлое — откладываем,
+// чтобы меню показалось сразу, а картинки догрузились следом.
+function loadClassThumbnails() {
+  try {
+    const art = renderClassThumbnails();
+    if (art && Object.keys(art).length) menu.setThumbnails(art);
+  } catch (error) {
+    console.warn('миниатюры классов не получились:', error?.message || error);
+  }
+}
+
 if (!session.active) {
   buildPreview(menu.selection);
   session.setClass(menu.selection.classId);
@@ -454,5 +466,8 @@ engine.runRenderLoop(() => {
   input.endFrame();
 });
 
-scene.executeWhenReady(() => loadingEl.classList.add('hidden'));
+scene.executeWhenReady(() => {
+  loadingEl.classList.add('hidden');
+  setTimeout(loadClassThumbnails, 120);
+});
 setTimeout(() => loadingEl.classList.add('hidden'), 6000);

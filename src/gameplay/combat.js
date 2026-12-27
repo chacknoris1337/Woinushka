@@ -12,8 +12,29 @@ export const KICK_DAMAGE = 1;
 export const KICK_ARC = 0.35;
 
 /** Здоровье игрока и бота. */
-export const PLAYER_MAX_HP = 100;
-export const BOT_MAX_HP = 100;
+export const PLAYER_MAX_HP = 130;
+export const BOT_MAX_HP = 120;
+
+/**
+ * Куда попал — столько и снял. Голова в прицеле стоит дороже корпуса,
+ * а по ногам снежок бьёт вполсилы: целиться стоит.
+ */
+export const ZONE_MULT = {
+  head: 1.6,
+  body: 1,
+  legs: 0.7,
+};
+/** Подписи зон для всплывающих цифр. */
+export const ZONE_LABEL = {
+  head: 'в голову',
+  body: '',
+  legs: 'по ногам',
+};
+
+/** Множитель урона по зоне попадания (неизвестная зона — корпус). */
+export function zoneMul(zone) {
+  return ZONE_MULT[zone] ?? ZONE_MULT.body;
+}
 
 /** Игрок восстанавливается, если по нему не попадали. */
 export const PLAYER_REGEN_DELAY = 5.5;

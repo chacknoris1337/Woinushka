@@ -69,6 +69,7 @@ export class Hud {
     this.hpPanel = el('hpPanel');
     this.hpFill = el('hpFill');
     this.hpValue = el('hpValue');
+    this.hpMax = el('hpMax');
     this.hpState = el('hpState');
     this.hurtEl = el('hurt');
     this.blindEl = el('blind');
@@ -239,6 +240,10 @@ export class Hud {
   /** Здоровье игрока: полоска + подпись состояния. */
   setHealth(health) {
     if (!health) return;
+    if (this.hpMax && health.max !== this._lastHpMax) {
+      this._lastHpMax = health.max;
+      this.hpMax.textContent = String(Math.round(health.max));
+    }
     const hp = Math.max(0, Math.round(health.hp));
     if (hp !== this._lastHp) {
       this._lastHp = hp;

@@ -1,8 +1,10 @@
 import {
   Color3,
+  Color4,
   Mesh,
   MeshBuilder,
   StandardMaterial,
+  TransformNode,
   Vector3,
 } from '@babylonjs/core';
 import { mulberry32, randRange } from '../core/mathutil.js';
@@ -233,19 +235,50 @@ export class SupplyField {
     return { broken: true, slab };
   }
 
+  /** Осколок льда на снегу: маленький кристалл с двумя сколами и гранями. */
+  _shardCluster() {
+    const root = new TransformNode('iceShard', this.scene);
+    const crystals = [
+      [0.3, 0.16, 0, 0.0, 0, 0.05, 0.05],
+      [0.18, 0.1, 0.09, -0.01, 0.04, 0.2, -0.45],
+      [0.14, 0.08, -0.08, -0.02, 0.02, -0.2, 0.5],
+    ];
+    for (const [height, diameter, x, y, z, rx, rz] of crystals) {
+      const mesh = MeshBuilder.CreateCylinder(
+        'iceShardCrystal',
+        { height, diameterTop: 0.01, diameterBottom: diameter, tessellation: 6 },
+        this.scene,
+      );
+      mesh.material = this.shardMat;
+      mesh.isPickable = false;
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, 0, rz);
+      mesh.parent = root;
+      try {
+        mesh.enableEdgesRendering(0.999);
+        mesh.edgesWidth = 2;
+        mesh.edgesColor = new Color4(0.8, 0.95, 1, 0.85);
+      } catch {
+        /* грани — украшение */
+      }
+    }
+    const glint = MeshBuilder.CreateSphere(
+      'iceShardGlint',
+      { diameter: 0.08, segments: 4 },
+      this.scene,
+    );
+    glint.material = this.capMat;
+    glint.position.set(0.02, 0.16, 0.02);
+    glint.parent = root;
+    return root;
+  }
+
   _spawnShard(slab) {
     const y = terrainHeight(slab.x, slab.z);
     let shard = this.shards.find((s) => s.slab === slab);
 
     if (!shard) {
-      const mesh = MeshBuilder.CreateIcoSphere(
-        'iceShard',
-        { radius: 0.3, subdivisions: 0, flat: true },
-        this.scene,
-      );
-      mesh.material = this.shardMat;
-      mesh.isPickable = false;
-      mesh.alwaysSelectAsActiveMesh = true;
+      const mesh = this._shardCluster();
       shard = {
         kind: 'ice',
         mesh,

@@ -89,7 +89,7 @@ check('menu explains packing snow', /F/.test(document.getElementById('menu').tex
 check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
 check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
 check('menu mentions the summon key', /<kbd>B<\/kbd>/.test(document.getElementById('menu').innerHTML));
-check('page carries a build stamp', /сборка\s*15/i.test(document.body.textContent));
+check('page carries a build stamp', /сборка\s*16/i.test(document.body.textContent));
 check('stale page warning exists', !!document.getElementById('staleBanner')
   && !!document.getElementById('reloadBtn'));
 check('bot intro banner exists', !!document.getElementById('botIntro'));
@@ -166,7 +166,14 @@ check('every class has a card',
 check('class cards spell out the perks',
   document.querySelectorAll('#classList .class-card li').length >= CLASS_IDS.length * 3);
 check('support card says it does not throw',
-  /не бросает снежки/i.test(document.querySelector('#classList .class-card[data-class="support"]').textContent));
+  /не бросает/i.test(document.querySelector('#classList .class-card[data-class="support"]').textContent));
+check('every class card has a 3D thumbnail slot',
+  document.querySelectorAll('#classList .class-card .class-thumb').length === CLASS_IDS.length);
+check('class descriptions are short',
+  CLASS_IDS.every((id) => classDef(id).text.length <= 90),
+  `до ${Math.max(...CLASS_IDS.map((id) => classDef(id).text.length))} символов`);
+check('every class has three perks at most',
+  CLASS_IDS.every((id) => classDef(id).perks.length <= 3));
 check('knight card mentions the sled shield',
   /ледянк/i.test(document.querySelector('#classList .class-card[data-class="knight"]').textContent));
 
@@ -197,6 +204,13 @@ check('start closes the screens', skinsScreen.classList.contains('hidden')
 
 document.getElementById('helpBtn').click();
 check('help button unfolds the instructions', !document.getElementById('menuHelp').classList.contains('hidden'));
+
+menu.setThumbnails({ damager: 'data:image/png;base64,AAA', support: 'data:image/png;base64,BBB' });
+const thumbCard = document.querySelector('#classList .class-card[data-class="damager"]');
+check('class card takes the 3D thumbnail',
+  thumbCard.classList.contains('has-thumb')
+  && thumbCard.querySelector('.class-thumb').style.backgroundImage.includes('data:image/png'),
+  thumbCard.querySelector('.class-thumb').style.backgroundImage.slice(0, 40));
 
 menu.setClass('defender');
 menu.setSkin('blue');

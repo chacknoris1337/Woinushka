@@ -16,6 +16,9 @@ import {
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
+// Обводка корпуса — отдельный рендер-пасс Babylon: без этого импорта
+// renderOutline молча ничего не рисует.
+import '@babylonjs/core/Rendering/outlineRenderer.js';
 import { clamp, damp, dampAngle, mulberry32 } from '../core/mathutil.js';
 import { PlayerController } from './player.js';
 import { SnowInventory } from '../gameplay/inventory.js';
@@ -38,7 +41,7 @@ import {
   kindDamage,
   kindSpeed,
 } from '../gameplay/snowballKinds.js';
-import { terrainHeight } from '../world/terrain.js';
+import { PLAY_RADIUS, terrainHeight } from '../world/terrain.js';
 import {
   TEAM_ALLY,
   TEAM_COLORS,
@@ -120,6 +123,8 @@ export class SnowBot {
       ? (typeof options.skin === 'string' ? skinById(options.skin) : options.skin)
       : SKINS[0];
     this.skinId = this.skin.id;
+    /** Синяя обводка своих: в толпе видно, кто перед тобой. */
+    this.outlined = options.outline !== false && this.team === TEAM_ALLY;
     /** Дальность поиска цели. */
     this.targetRange = options.targetRange ?? 62;
     /** Куда идти, если врагов рядом нет. */
@@ -166,6 +171,10 @@ export class SnowBot {
     this.knockCd = 0;
     /** Точка, куда боец рыщет по карте. */
     this.roamPoint = null;
+    /** Личный сектор карты: чтобы не толпиться и расходиться в разные стороны. */
+    this.sector = this.rng() * Math.PI * 2;
+    /** Сколько секунд боец торчит у своей стартовой точки. */
+    this.spawnClock = 0;
     /** Дальность, с которой замечает врагов: поле большое, глазастый. */
     this.targetRange = options.targetRange ?? 96;
     this.burstLeft = 0;
@@ -308,6 +317,27 @@ export class SnowBot {
   }
 
   // ------------------------------------------------------------------ вид
+
+  /**
+   * Синяя обводка своих: корпус, голова, шапка и плечи рисуются повторно
+   * с чуть большим размером — в толпе сразу видно, кто свой.
+   */
+  _applyOutline(parts = this.meshes || []) {
+    const color = new Color3(0.29, 0.66, 1);
+    for (const mesh of parts) {
+      const name = mesh.name;
+      const outlined = name.startsWith('fighterTorso')
+        || name.startsWith('fighterHips')
+        || name.startsWith('fighterHead')
+        || name.startsWith('fighterBeanie')
+        || name.startsWith('fighterShoulders')
+        || name.startsWith('fighterArmMesh');
+      if (!outlined) continue;
+      mesh.renderOutline = true;
+      mesh.outlineColor = color;
+      mesh.outlineWidth = 0.045;
+    }
+  }
 
   /** Инструмент класса в правой руке: видно, кто перед тобой. */
   _buildClassProp(parts) {
@@ -572,6 +602,7 @@ export class SnowBot {
     this._buildClassProp(parts);
 
     this.meshes = parts;
+    if (this.outlined) this._applyOutline(parts);
     this.detailMeshes = detail;
     if (shadow) {
       // Тени бросают только корпус, бёдра и голова: девятнадцать бойцов
@@ -593,7 +624,7 @@ export class SnowBot {
   hitboxes() {
     if (!this.health.alive) return [];
     const p = this.controller.position;
-    const box = (y, radius) => ({
+    const box = (y, radius, zone) => ({
       kind: 'actor',
       actor: 'bot',
       target: this,
@@ -602,9 +633,11 @@ export class SnowBot {
       y: p.y + y,
       z: p.z,
       radius,
+      zone,
       ref: this.health,
     });
-    return [box(0.45, 0.28), box(1.32, 0.38), box(1.83, 0.22)];
+    // Ноги, корпус, голова: попадание в голову бьёт в 1.6 раза сильнее.
+    return [box(0.45, 0.28, 'legs'), box(1.32, 0.38, 'body'), box(1.86, 0.24, 'head')];
   }
 
   /** Попадание снежком. Возвращает, сколько урона реально прошло. */
@@ -782,6 +815,14 @@ export class SnowBot {
 
     const list = Array.isArray(targets) ? targets : targets ? [targets] : [];
     this.pickTarget(list);
+
+    // Своя точка: долго стоять на ней нельзя — надо расходиться по карте.
+    {
+      const p = this.controller.position;
+      const away = Math.hypot(p.x - this.spawnPoint.x, p.z - this.spawnPoint.z);
+      if (away < 17) this.spawnClock = Math.min(12, this.spawnClock + dt);
+      else this.spawnClock = Math.max(0, this.spawnClock - dt * 1.5);
+    }
     this._targetPos = this.target && this.target.position ? this.target.position : null;
 
     // Первые секунды после старта — просто стоит и машет: дай себя найти.
@@ -972,6 +1013,9 @@ export class SnowBot {
     const inv = this.inventory;
     const hpFrac = this.health.fraction;
 
+    // Застоялся на своей точке — уходит от неё, даже если враг далеко.
+    if (this.spawnClock > 3.5 && (!canFight || dist > 30)) return { type: 'roam' };
+
     // Раненый и осторожный отходит, грест снег на бегу и возвращается с комом.
     if (
       canFight && hpFrac < 0.42 && dist < 28 &&
@@ -992,7 +1036,7 @@ export class SnowBot {
       canFight && !inv.hasBall && this.stats.throws > 0 &&
       this.rng() < 0.11 * this.style.chaos
     ) {
-      return { type: 'roam' };
+      return { type: 'roam', flank: true };
     }
 
     // Рывок в сторону после броска: не стоять на месте под ответным огнём.
@@ -1076,19 +1120,64 @@ export class SnowBot {
   }
 
   /** Рыскание по карте: своя точка у каждого захода, без привязки к старту. */
-  _pickRoamPoint(slab = null) {
+  /**
+   * Куда рыщет боец: свой сектор карты, далеко от своей точки.
+   * Так девятнадцать бойцов расходятся в разные стороны, а не сбиваются в кучу.
+   */
+  _pickRoamPoint(slab = null, short = false) {
     if (slab) return { x: slab.x, z: slab.z, slab };
-    // Свои идут навстречу врагам, враги — навстречу своим: поле делится по z.
+    const rng = this.rng;
+    const p = this.controller.position;
+    const maxR = PLAY_RADIUS - 14;
     const toward = this.team === TEAM_ENEMY ? -1 : 1;
-    const z = toward > 0
-      ? -10 + this.rng() * 85
-      : 55 - this.rng() * 85;
-    const x = (this.rng() - 0.5) * 150;
+
+    // Короткий заход в сторону: фланг, а не поход через полкарты.
+    if (short) {
+      const angle = (rng() - 0.5) * Math.PI * 1.4 + (rng() < 0.5 ? 0 : Math.PI);
+      const dist = 9 + rng() * 9;
+      const x = clamp(p.x + Math.sin(angle) * dist, -maxR, maxR);
+      const z = clamp(p.z + Math.cos(angle) * dist, -maxR, maxR);
+      return { x, z };
+    }
+
+    let best = null;
+    let bestScore = -Infinity;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const angle = this.sector + (rng() - 0.5) * 1.5;
+      const dist = 30 + rng() * 55;
+      let x = p.x + Math.sin(angle) * dist;
+      let z = p.z + Math.cos(angle) * dist;
+      const r = Math.hypot(x, z);
+      if (r > maxR) {
+        x *= maxR / r;
+        z *= maxR / r;
+      }
+      const dSpawn = Math.hypot(x - this.spawnPoint.x, z - this.spawnPoint.z);
+      // Тянет к чужой половине: расходимся широко, но навстречу врагам.
+      const score = dSpawn - Math.abs(Math.hypot(x - p.x, z - p.z) - 45) * 0.25
+        + toward * z * 0.5;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { x, z };
+      }
+      if (dSpawn > 45) break;
+    }
+
+    // Сектор понемногу поворачивается: маршруты не повторяются.
+    this.sector += 0.6 + rng() * 1.1;
+    if (best) return best;
+
+    // Запасной вариант: от своей точки строго вперёд, к чужой половине.
+    const away = Math.atan2(p.x - this.spawnPoint.x, p.z - this.spawnPoint.z);
+    const angle = away + (rng() - 0.5) * 1.6;
+    const dist = 34 + rng() * 22;
+    const x = clamp(p.x + Math.sin(angle) * dist, -maxR, maxR);
+    const z = clamp(p.z + Math.cos(angle) * dist, -maxR, maxR);
     return { x, z };
   }
 
   _goalRoam(goal, dt) {
-    if (!this.roamPoint) this.roamPoint = this._pickRoamPoint(goal.slab);
+    if (!this.roamPoint) this.roamPoint = this._pickRoamPoint(goal.slab, Boolean(goal.flank));
     const rp = this.roamPoint;
     this.activity = rp.slab ? 'идёт за льдом' : 'рыщет по полю';
     if (this.goalTime > 18) {

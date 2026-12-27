@@ -344,6 +344,7 @@ export class SnowballSystem {
       windup: slot.windup,
       damage: slot.damage,
       blind: slot.blind,
+      zone: impact.collider?.zone || 'body',
       radius: slot.radius,
       velocity: slot.vel.clone(),
     });
