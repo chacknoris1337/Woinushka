@@ -79,7 +79,9 @@ export function renderClassThumbnails(opts = {}) {
       bot._animate(1 / 60);
 
       scene.render();
-      result[id] = canvas.toDataURL('image/png');
+      const url = canvas.toDataURL('image/png');
+      // Пустой холст (нет нормального GL) — лучше без картинки, чем с битой.
+      if (url && url.startsWith('data:image') && url.length > 200) result[id] = url;
 
       bot.dispose();
       scene.dispose();
