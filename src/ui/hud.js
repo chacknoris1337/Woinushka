@@ -1,5 +1,12 @@
 import { SNOW_KINDS } from '../gameplay/snowballKinds.js';
 
+const TOOL_HINT = {
+  water: 'водяной пистолет',
+  bucket: 'большой ком',
+  bricks: 'кирпич',
+  shield: 'щит-ледянка',
+};
+
 const ITEM_UI = {
   ice: { name: 'Осколок льда', hint: 'ЛКМ — облепить снежок' },
   stone: { name: 'Камешек', hint: 'ЛКМ — облепить снегом' },
@@ -33,6 +40,9 @@ export class Hud {
 
     this.snowFill = el('snowFill');
     this.snowValue = el('snowValue');
+    this.snowMax = el('snowMax');
+    this.classTag = el('classTag');
+    this.toolHint = el('toolHint');
     this.ballCount = el('ballCount');
     this.loadMark = el('loadMark');
     this.snowHint = el('snowHint');
@@ -48,9 +58,18 @@ export class Hud {
     this.tallyLoose = el('tallyLoose');
     this.tallyKills = el('tallyKills');
 
+    this.teamsEl = el('teams');
+    this.allyAlive = el('allyAlive');
+    this.allyTotal = el('allyTotal');
+    this.allyScore = el('allyScore');
+    this.enemyAlive = el('enemyAlive');
+    this.enemyTotal = el('enemyTotal');
+    this.enemyScore = el('enemyScore');
+
     this.hpPanel = el('hpPanel');
     this.hpFill = el('hpFill');
     this.hpValue = el('hpValue');
+    this.hpMax = el('hpMax');
     this.hpState = el('hpState');
     this.hurtEl = el('hurt');
     this.blindEl = el('blind');
@@ -85,6 +104,17 @@ export class Hud {
 
   hide() {
     this.root?.classList.add('hidden');
+  }
+
+  /** Класс и скин игрока: ёмкость снега, подпись класса, подсказка про R. */
+  setClass(def, skin) {
+    if (!def) return;
+    if (this.snowMax) this.snowMax.textContent = String(def.maxSnow);
+    if (this.classTag) this.classTag.textContent = def.name.toLowerCase();
+    if (this.toolHint) {
+      this.toolHint.textContent = TOOL_HINT[def.tool] || 'инструмента нет';
+    }
+    if (skin && this.snowFill) this.snowFill.style.background = `linear-gradient(90deg, ${skin.accent}, #f4fcff)`;
   }
 
   setSnow(snow, balls, scooping, nearMound, hasBall = false) {
@@ -189,9 +219,31 @@ export class Hud {
     if (this.tallyKills) this.tallyKills.textContent = stats.kills ?? 0;
   }
 
+  /** Табло матча: сколько своих и врагов на ногах и счёт по сбитым. */
+  setTeams(state) {
+    if (!this.teamsEl || !state) return;
+    const ally = state.ally || { alive: 0, total: 0, score: 0 };
+    const enemy = state.enemy || { alive: 0, total: 0, score: 0 };
+    const put = (node, value) => {
+      if (node && node.textContent !== String(value)) node.textContent = String(value);
+    };
+    put(this.allyAlive, ally.alive);
+    put(this.allyTotal, ally.total);
+    put(this.allyScore, ally.score);
+    put(this.enemyAlive, enemy.alive);
+    put(this.enemyTotal, enemy.total);
+    put(this.enemyScore, enemy.score);
+    this.teamsEl.classList.toggle('ally-empty', ally.alive <= 0);
+    this.teamsEl.classList.toggle('enemy-empty', enemy.alive <= 0);
+  }
+
   /** Здоровье игрока: полоска + подпись состояния. */
   setHealth(health) {
     if (!health) return;
+    if (this.hpMax && health.max !== this._lastHpMax) {
+      this._lastHpMax = health.max;
+      this.hpMax.textContent = String(Math.round(health.max));
+    }
     const hp = Math.max(0, Math.round(health.hp));
     if (hp !== this._lastHp) {
       this._lastHp = hp;

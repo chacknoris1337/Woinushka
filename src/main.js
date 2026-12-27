@@ -23,8 +23,11 @@ import { SnowInventory } from './gameplay/inventory.js';
 import { SupplyField } from './gameplay/supplies.js';
 import { SnowballSystem } from './gameplay/snowballs.js';
 import { GameSession } from './gameplay/gameSession.js';
+import { createMatchBots } from './gameplay/match.js';
 import { SnowBot } from './entities/snowBot.js';
 import { Hud } from './ui/hud.js';
+import { Menu } from './ui/menu.js';
+import { renderClassThumbnails } from './ui/classThumbnails.js';
 import { projectPoint } from './ui/targetMarker.js';
 
 // ---------------------------------------------------------------------------
@@ -42,9 +45,10 @@ const errorBanner = document.getElementById('errorBanner');
 const staleBanner = document.getElementById('staleBanner');
 const reloadBtn = document.getElementById('reloadBtn');
 const botIntroEl = document.getElementById('botIntro');
+const rosterNoteEl = document.getElementById('rosterNote');
 
 /** Номер сборки. Меняется вместе с public/version.json — по нему ловим кэш. */
-const BUILD = 10;
+const BUILD = 17;
 const botMarkerEl = document.getElementById('botMarker');
 const botMarkerDistEl = document.getElementById('botMarkerDist');
 
@@ -59,7 +63,7 @@ window.addEventListener('unhandledrejection', (event) => showError(String(event.
 reloadBtn?.addEventListener('click', () => window.location.reload());
 
 /**
- * Страница могла открыться до сборки — тогда в ней просто нет снеговика.
+ * Страница могла открыться до сборки — тогда в ней просто нет бойцов.
  * Сравниваем свой номер сборки с version.json и предлагаем обновиться.
  */
 async function checkVersion() {
@@ -72,7 +76,7 @@ async function checkVersion() {
     const text = document.getElementById('staleText');
     if (text) {
       text.textContent =
-        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой есть снеговик-боец. `
+        `У тебя сборка ${BUILD}, на сервере ${data.build}. В новой снег в руках больше не закрывает обзор. `
         + 'Страница обновится сама через несколько секунд.';
     }
     staleBanner.classList.remove('hidden');
@@ -137,7 +141,7 @@ sun.orthoBottom = -78;
 sun.shadowMinZ = 1;
 sun.shadowMaxZ = 520;
 
-const shadowGenerator = new ShadowGenerator(2048, sun);
+const shadowGenerator = new ShadowGenerator(1024, sun);
 shadowGenerator.usePercentageCloserFiltering = true;
 shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_HIGH;
 shadowGenerator.bias = 0.0012;
@@ -191,23 +195,38 @@ pipeline.imageProcessing.exposure = 1.02;
 const snowballs = new SnowballSystem(scene, fx, sfx, { world });
 const inventory = new SnowInventory();
 
-// Тестовый бот: снеговик, который умеет всё то же, что и игрок.
-// Если он почему-то не соберётся — игра live останется, а причина будет на экране.
-let bot = null;
+// Матч 10 на 10: девять своих бойцов и десять вражеских.
+// Если кто-то не соберётся — игра останется, а причина будет на экране.
+const bots = [];
 try {
-  bot = new SnowBot(scene, {
+  bots.push(...createMatchBots(scene, {
     supplies,
     world,
     snowballs,
     fx,
     sfx,
     shadow: shadowGenerator,
-    spawn: { x: 1, z: 3.4 },
-  });
+  }));
 } catch (error) {
-  console.error('Снеговик не создался', error);
-  showError(`снеговик не создался: ${error.message}`);
+  console.error('Бойцы не создались', error);
+  showError(`бойцы не создались: ${error.message}`);
 }
+
+// Что реально стоит на карте — видно ещё в меню, до старта.
+function updateRosterNote() {
+  const allies = bots.filter((b) => b.team === 'ally').length;
+  const enemies = bots.filter((b) => b.team === 'enemy').length;
+  console.info(`на карте: ${allies} своих + ты, ${enemies} врагов`);
+  if (!rosterNoteEl) return;
+  if (bots.length) {
+    rosterNoteEl.textContent = `на карте: ${allies} своих + ты против ${enemies} врагов`;
+    rosterNoteEl.classList.remove('bad');
+  } else {
+    rosterNoteEl.textContent = 'бойцы не создались — смотри красную плашку внизу';
+    rosterNoteEl.classList.add('bad');
+  }
+}
+updateRosterNote();
 
 const session = new GameSession({
   input,
@@ -222,27 +241,90 @@ const session = new GameSession({
   hud,
   world,
   mounds: scenery.mounds,
-  bot,
+  bots,
 });
+
+// ---------------------------------------------------------------------------
+// меню: свой боец в центре, скины и классы слева, старт снизу
+// ---------------------------------------------------------------------------
+
+/** Превью бойца в меню: тот же снежный человечек, что и в бою. */
+let preview = null;
+
+function buildPreview(selection) {
+  preview?.dispose?.();
+  preview = new SnowBot(scene, {
+    supplies,
+    world,
+    snowballs,
+    fx,
+    sfx,
+    team: 'ally',
+    name: 'Ты',
+    seed: 11,
+    spawn: { x: 0, z: 3.8 },
+    classId: selection.classId,
+    skin: selection.skinId,
+  });
+  preview.summon(new Vector3(0, 0, 0), 0, 3.8);
+  preview.greet(999);
+  // Маячок над головой в меню ни к чему: он для боя.
+  preview.beacon?.setEnabled(false);
+}
+
+const menu = new Menu({
+  onStart: (selection) => {
+    menuApply(selection);
+    beginGame();
+  },
+  onChange: (selection) => menuApply(selection),
+});
+
+/** Выбор из меню сразу виден: скин на рукавах, класс — в руках и в HUD. */
+function menuApply(selection) {
+  session.setClass(selection.classId);
+  session.setSkin(selection.skinId);
+  session.inventory.setCapacity(session.classDef.maxSnow);
+  buildPreview(selection);
+  preview?.root?.setEnabled(!session.active);
+}
+
+// Миниатюры классов: пять кадров маленькой камерой. Тяжёлое — откладываем,
+// чтобы меню показалось сразу, а картинки догрузились следом.
+function loadClassThumbnails() {
+  try {
+    const art = renderClassThumbnails();
+    if (art && Object.keys(art).length) menu.setThumbnails(art);
+  } catch (error) {
+    console.warn('миниатюры классов не получились:', error?.message || error);
+  }
+}
+
+if (!session.active) {
+  buildPreview(menu.selection);
+  session.setClass(menu.selection.classId);
+  session.setSkin(menu.selection.skinId);
+  // В меню смотрим на своего бойца, а не на свои же рукавицы.
+  viewModel.root?.setEnabled(false);
+}
 
 // ---------------------------------------------------------------------------
 // flow
 // ---------------------------------------------------------------------------
 
-/** Большая надпись в центре: где снеговик и что делать, если его не видно. */
+/** Большая надпись в центре: кто на карте и где искать врагов. */
 function showBotIntro() {
   if (!botIntroEl) return;
-  if (!bot) {
-    botIntroEl.innerHTML = '<b>СНЕГОВИК НЕ СОЗДАЛСЯ</b>'
+  if (!bots.length) {
+    botIntroEl.innerHTML = '<b>БОЙЦЫ НЕ СОЗДАЛИСЬ</b>'
       + '<span>смотри красную плашку внизу экрана</span>';
     botIntroEl.classList.add('bad');
   } else {
-    const dx = bot.position.x - player.position.x;
-    const dz = bot.position.z - player.position.z;
-    const distance = Math.hypot(dx, dz);
-    botIntroEl.innerHTML = '<b>СНЕГОВИК-БОЕЦ</b>'
-      + `<span>${distance.toFixed(1)} м прямо перед тобой · ${Math.round(bot.health.hp)} HP</span>`
-      + '<em>не видно? нажми B — он встанет вплотную</em>';
+    const state = session.teamState();
+    botIntroEl.innerHTML = '<b>9 СВОИХ + ТЫ ПРОТИВ 10 ВРАГОВ</b>'
+      + `<span>свои ${state.ally.alive}/${state.ally.total} · враги ${state.enemy.alive}/${state.enemy.total}`
+      + ' · синие шарфы — наши, красные — чужие</span>'
+      + '<em>B — подтянуть ближайшего врага к себе</em>';
     botIntroEl.classList.remove('bad');
   }
   botIntroEl.classList.remove('hidden');
@@ -252,12 +334,14 @@ function showBotIntro() {
 
 function beginGame() {
   sfx.init();
-  menuEl.classList.add('hidden');
+  menu.hide();
+  preview?.root?.setEnabled(false);
+  viewModel.root?.setEnabled(true);
   pauseEl.classList.add('hidden');
   session.begin();
   input.requestLock();
   showBotIntro();
-  hud.toast('F — снег · ЛКМ — лепить и бросать · B — поставить снеговика перед собой', 4200);
+  hud.toast('F — снег · ЛКМ — лепить и бросать · впереди десять врагов', 4200);
 }
 
 function pauseGame() {
@@ -276,7 +360,6 @@ input.onLockLost = pauseGame;
 input.onPauseRequest = pauseGame;
 input.onFallback = () => hud.showLockHint(true);
 
-startBtn.addEventListener('click', beginGame);
 resumeBtn.addEventListener('click', resumeGame);
 restartBtn.addEventListener('click', () => {
   session.reset();
@@ -301,16 +384,18 @@ engine.onContextLostObservable.add(() =>
 // ---------------------------------------------------------------------------
 
 const _markerPoint = new Vector3();
+let menuTime = 0;
 
-/** Маркер над снеговиком: видно, где он, даже если он далеко или за сугробом. */
+/** Маркер над врагом: видно, где он, даже если он далеко или за сугробом. */
 function updateBotMarker() {
   if (!botMarkerEl) return;
-  const show = Boolean(bot && session.active);
+  const target = session.nearestEnemy;
+  const show = Boolean(target && target.alive && session.active);
   if (!show) {
     botMarkerEl.classList.add('hidden');
     return;
   }
-  _markerPoint.copyFrom(bot.position);
+  _markerPoint.copyFrom(target.position);
   _markerPoint.y += 2.7;
   const width = engine.getRenderWidth();
   const height = engine.getRenderHeight();
@@ -322,8 +407,8 @@ function updateBotMarker() {
   botMarkerEl.classList.remove('hidden');
   botMarkerEl.style.left = `${Math.round(p.x)}px`;
   botMarkerEl.style.top = `${Math.round(p.y)}px`;
-  const dx = bot.position.x - player.position.x;
-  const dz = bot.position.z - player.position.z;
+  const dx = target.position.x - player.position.x;
+  const dz = target.position.z - player.position.z;
   const label = `${Math.round(Math.hypot(dx, dz))} м`;
   if (botMarkerDistEl && botMarkerDistEl.textContent !== label) {
     botMarkerDistEl.textContent = label;
@@ -352,11 +437,13 @@ engine.runRenderLoop(() => {
     }
     fx.handSprayUpdate(player.position, player.speed > 7.6);
   } else {
-    // На стартовом экране — медленный осмотр карты; на паузе камера стоит.
+    // На стартовом экране камера чуть покачивается вокруг своего бойца; на паузе стоит.
     const onStartScreen = !menuEl.classList.contains('hidden');
     if (onStartScreen) {
-      cameraRig.yaw += dt * 0.05;
-      cameraRig.pitch = -0.05;
+      menuTime += dt;
+      cameraRig.yaw = Math.sin(menuTime * 0.35) * 0.12;
+      cameraRig.pitch = -0.02;
+      preview?.poseOnly(dt);
     }
     cameraRig.updateLook(dt, null);
     cameraRig.updateTransform(dt, player);
@@ -379,5 +466,8 @@ engine.runRenderLoop(() => {
   input.endFrame();
 });
 
-scene.executeWhenReady(() => loadingEl.classList.add('hidden'));
+scene.executeWhenReady(() => {
+  loadingEl.classList.add('hidden');
+  setTimeout(loadClassThumbnails, 120);
+});
 setTimeout(() => loadingEl.classList.add('hidden'), 6000);

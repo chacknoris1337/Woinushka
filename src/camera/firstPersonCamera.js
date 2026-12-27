@@ -25,6 +25,9 @@ export class FirstPersonCameraRig {
     this.fov = BASE_FOV;
     /** Просадка камеры от пинка, в метрах. */
     this.kickDip = 0;
+    /** Крен камеры: сбили с ног — заваливается набок. */
+    this.knockRoll = 0;
+    this.roll = 0;
 
     this._target = new Vector3();
     this._right = new Vector3();
@@ -68,7 +71,8 @@ export class FirstPersonCameraRig {
 
     this.camera.position.copyFrom(this.eye);
     this._target.copyFrom(this.eye).addInPlace(this.direction.scale(30));
-    this.camera.setTarget(this._target);
+    this.roll = damp(this.roll, this.knockRoll || 0, 6, dt);
+    this.camera.setTarget(this._target, 0, 0, this.roll);
 
     const fovTarget = BASE_FOV + (player.speed > 8.4 ? 0.04 : 0) + (options.fovBoost || 0);
     this.fov = damp(this.fov, fovTarget, 6, dt);

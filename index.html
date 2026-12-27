@@ -7,7 +7,7 @@
     <title>Снежная войнушка — снег, лёд и камни</title>
     <meta
       name="description"
-      content="3D-прототип снежной войнушки на Babylon.js от первого лица: нагреби снега, слепи снежок, облепи льдом или камешком и бросай."
+      content="3D-прототип снежной войнушки на Babylon.js от первого лица: выбери класс и скин, нагреби снега, слепи снежок, облепи льдом или камешком и бросай."
     />
     <link
       rel="icon"
@@ -22,7 +22,7 @@
       <div id="frost"></div>
       <div id="staleBanner" class="stale-banner hidden">
         <b>У тебя открыта старая версия игры</b>
-        <span id="staleText">В новой сборке есть снеговик-боец. Страница обновится сама через несколько секунд.</span>
+        <span id="staleText">В новой сборке снег в руках стал меньше и ушёл к нижней кромке экрана — обзор боя свободен. Страница обновится сама через несколько секунд.</span>
         <button id="reloadBtn" class="cta small">ОБНОВИТЬ СЕЙЧАС</button>
       </div>
       <div id="errorBanner" class="error-banner hidden"></div>
@@ -35,7 +35,7 @@
             <span class="brand-flake">❄</span>
             <span class="brand-text">
               <strong>СНЕЖНАЯ ВОЙНУШКА</strong>
-              <small>Первый взгляд из-под шапки · сборка 10</small>
+              <small>Матч 10 на 10 · сборка 17 · <i id="classTag">дамагер</i></small>
             </span>
           </div>
           <div class="tally">
@@ -45,6 +45,18 @@
             <div class="tally-row"><span>сбито</span><b id="tallyKills">0</b></div>
           </div>
         </header>
+
+        <div id="teams" class="teams">
+          <div class="team-side ally">
+            <span>СВОИ</span>
+            <b><i id="allyAlive">10</i>/<i id="allyTotal">10</i></b>
+          </div>
+          <div class="team-score"><b id="allyScore">0</b><em>:</em><b id="enemyScore">0</b></div>
+          <div class="team-side enemy">
+            <span>ВРАГИ</span>
+            <b><i id="enemyAlive">10</i>/<i id="enemyTotal">10</i></b>
+          </div>
+        </div>
 
         <div id="crosshair" class="crosshair">
           <div class="ring">
@@ -74,7 +86,7 @@
 
         <div id="target" class="target hidden">
           <div class="target-head">
-            <b id="targetName">Снеговик-боец</b>
+            <b id="targetName">Боец</b>
             <span id="targetHp">100</span>
             <span id="targetDist">0 м</span>
           </div>
@@ -87,7 +99,7 @@
           <div class="panel hands-panel">
             <div class="panel-head">
               <span>СНЕГ В РУКАХ</span>
-              <b><i id="snowValue">0</i> / 100</b>
+              <b><i id="snowValue">0</i> / <i id="snowMax">100</i></b>
             </div>
             <div class="bar"><i id="snowFill"></i><div class="bar-ticks"></div></div>
             <div class="hands-meta">
@@ -100,7 +112,7 @@
           <div class="panel hp-panel" id="hpPanel">
             <div class="panel-head">
               <span>ЗДОРОВЬЕ</span>
-              <b><i id="hpValue">100</i> / 100</b>
+              <b><i id="hpValue">100</i> / <i id="hpMax">130</i></b>
             </div>
             <div class="bar hp-bar"><i id="hpFill"></i></div>
             <div class="hp-state" id="hpState">в порядке</div>
@@ -121,7 +133,8 @@
             <div class="ctrl"><kbd>ЛКМ</kbd><span>лепить / замах и бросок</span></div>
             <div class="ctrl"><kbd>F</kbd><span>набрать снег</span></div>
             <div class="ctrl"><kbd>V</kbd><span>пинок по льду</span></div>
-            <div class="ctrl"><kbd>B</kbd><span>позвать снеговика</span></div>
+            <div class="ctrl"><kbd>R</kbd><span id="toolHint">инструмент класса</span></div>
+            <div class="ctrl"><kbd>B</kbd><span>подтянуть врага к себе</span></div>
             <div class="ctrl"><kbd>Q</kbd><span>снег в лицо</span></div>
             <div class="ctrl"><kbd>E</kbd><span>подобрать</span></div>
             <div class="ctrl"><kbd>M</kbd><span>звук</span></div>
@@ -137,39 +150,102 @@
       </div>
 
       <div id="menu" class="overlay menu">
-        <div class="menu-card">
-          <div class="menu-kicker">Тестовая карта · вид от первого лица · 1 бот</div>
-          <h1>СНЕЖНАЯ<br /><em>ВОЙНУШКА</em></h1>
-          <p class="menu-lead">
-            Зажми <kbd>F</kbd> и нагреби снега в руки. Первое зажатие <kbd>ЛКМ</kbd> лепит снежок —
-            он остаётся в руке. Второе зажатие — замах: чем дольше держишь, тем быстрее полетит.
-            Разбей глыбу льда снежком или просто пни её (<kbd>V</kbd>) и покрой снежок ледяной
-            коркой, а камешек со снега облепи снегом — полетит быстрее всех и больно ударит.
-            Можно и просто швырнуть горсть снега в лицо: ослепит, но не ударит.
-          </p>
-          <p class="menu-lead menu-bot">
-            В трёх шагах прямо перед тобой стоит <b>снеговик-боец</b> и машет — его видно
-            по оранжевому маячку над шапкой. Он грест снег, лепит снежок, отводит руку
-            на замах, пинает лёд и целится в тебя с упреждением. Снежки теперь бьют по
-            здоровью, сильнее всего — <b>ледяной</b>. Попадёшь — и снеговик рассыпается,
-            но через несколько секунд возвращается. Собьют тебя — встанешь на старте.
-            Панель под прицелом всегда показывает, где он и сколько у него здоровья.
-          </p>
-          <div class="menu-grid">
-            <div><kbd>WASD</kbd> / <kbd>Shift</kbd> — ходить и бегать</div>
-            <div><kbd>Space</kbd> — прыжок</div>
-            <div><kbd>F</kbd> (зажать) — нагрести снега</div>
-            <div><kbd>ЛКМ</kbd> (зажать/отпустить) — слепить снежок</div>
-            <div><kbd>ЛКМ</kbd> ещё раз (зажать) — замах, дольше = быстрее</div>
-            <div><kbd>V</kbd> — пинок по глыбе льда</div>
-            <div><kbd>B</kbd> — поставить снеговика перед собой</div>
-            <div><kbd>Q</kbd> / <kbd>ПКМ</kbd> — горсть снега в лицо</div>
-            <div><kbd>E</kbd> — подобрать лёд или камешек</div>
-            <div><kbd>M</kbd> — звук</div>
-            <div><kbd>Esc</kbd> — пауза</div>
+        <div class="menu-stage">
+          <div class="menu-title">
+            <div class="menu-kicker">Матч 10 на 10 · вид от первого лица</div>
+            <h1>СНЕЖНАЯ <em>ВОЙНУШКА</em></h1>
           </div>
-          <button id="startBtn" class="cta">В БОЙ <span>→</span></button>
-          <div class="menu-foot">сборка 10 · 1 игрок против 1 бота · карта 340 × 340 м · лёд и камни на снегу</div>
+
+          <aside class="menu-side">
+            <button id="skinsBtn" class="side-btn" type="button">
+              <b>СКИНЫ</b>
+              <small id="skinBtnNote">Синий лёд</small>
+            </button>
+            <button id="classesBtn" class="side-btn" type="button">
+              <b>КЛАССЫ</b>
+              <small id="classBtnNote">Дамагер</small>
+            </button>
+            <div id="classBadge" class="class-badge"></div>
+          </aside>
+
+          <div class="menu-center" aria-hidden="true">
+            <div class="menu-center-hint">твой боец</div>
+          </div>
+
+          <aside class="menu-help">
+            <button id="helpBtn" class="help-toggle" type="button">как играть</button>
+            <div id="menuHelp" class="help-body hidden">
+              <p class="menu-lead">
+                Зажми <kbd>F</kbd> и нагреби снега в руки. Первое зажатие <kbd>ЛКМ</kbd> лепит
+                снежок — он остаётся в руке. Второе зажатие — замах: чем дольше держишь, тем
+                быстрее полетит. Разбей глыбу льда снежком или просто пни её (<kbd>V</kbd>)
+                и покрой снежок ледяной коркой, а камешек облепи снегом — полетит быстрее всех
+                и больно ударит. Можно швырнуть горсть снега в лицо: ослепит, но не ударит.
+              </p>
+              <p class="menu-lead menu-bot">
+                Вокруг тебя кольцом — <b>девять своих бойцов</b>, впереди, в поле, —
+                <b>десять вражеских</b>. Это живые игроки: бегают по всей карте, ходят за льдом
+                и камешками, петляют, уходят в сторону от летящего снежка, подпрыгивают, меняют
+                позицию после броска, идут на таран, иногда тормозят и дразнятся, а раненые
+                отходят, чтобы набрать снега и вернуться. <b>Таран:</b> разбежался и врезался
+                в кого-то на полной скорости — тот падает, но и ты сам можешь упасть, если силы
+                равны. Поле ровное: и своих, и врагов видно с первого шага. У ботов те же классы
+                и скины, что и у тебя: саппорт лепит кучи, защитник кидает большие комья,
+                строитель ставит кирпичи, рыцарь держит ледянку.
+                Снежки бьют по здоровью, сильнее всего — <b>ледяной</b>. Сбитый боец падает
+                и через пару секунд возвращается на свою точку.
+              </p>
+              <div class="menu-grid">
+                <div><kbd>WASD</kbd> / <kbd>Shift</kbd> — ходить, бегать и таранить</div>
+                <div><kbd>Space</kbd> — прыжок</div>
+                <div><kbd>F</kbd> (зажать) — нагрести снега</div>
+                <div><kbd>ЛКМ</kbd> (зажать/отпустить) — слепить снежок</div>
+                <div><kbd>ЛКМ</kbd> ещё раз (зажать) — замах, дольше = быстрее</div>
+                <div><kbd>R</kbd> — инструмент класса</div>
+                <div>попал в голову — урон ×1.6, по ногам — ×0.7</div>
+                <div><kbd>V</kbd> — пинок по льду и кирпичам</div>
+                <div><kbd>B</kbd> — поставить ближайшего врага перед собой</div>
+                <div><kbd>Q</kbd> / <kbd>ПКМ</kbd> — горсть снега в лицо</div>
+                <div><kbd>E</kbd> — подобрать лёд, камешек или снежок из кучи</div>
+                <div><kbd>M</kbd> — звук</div>
+                <div><kbd>Esc</kbd> — пауза</div>
+              </div>
+            </div>
+          </aside>
+
+          <div class="menu-bottom">
+            <div id="rosterNote" class="roster-note">собираю команды…</div>
+            <button id="startBtn" class="cta" type="button">НАЧАТЬ МАТЧ <span>→</span></button>
+            <div class="menu-foot">сборка 17 · 9 своих + ты против 10 врагов · ровное поле 340 × 340 м</div>
+          </div>
+        </div>
+
+        <div id="skinsScreen" class="menu-screen hidden">
+          <header class="screen-head">
+            <div>
+              <div class="menu-kicker">расцветка бойца</div>
+              <h2>СКИНЫ</h2>
+            </div>
+            <button id="skinsBack" class="ghost" type="button">НАЗАД</button>
+          </header>
+          <div id="skinList" class="skin-list"></div>
+          <div class="screen-foot">
+            скин красит куртку, шапку и рукавицы — и в меню, и в бою. У ботов скины свои.
+          </div>
+        </div>
+
+        <div id="classesScreen" class="menu-screen hidden">
+          <header class="screen-head">
+            <div>
+              <div class="menu-kicker">кем играть</div>
+              <h2>КЛАССЫ</h2>
+            </div>
+            <button id="classesBack" class="ghost" type="button">НАЗАД</button>
+          </header>
+          <div id="classList" class="class-list"></div>
+          <div class="screen-foot">
+            боты играют теми же классами: смотри, кто ставит кирпичи и кто держит ледянку.
+          </div>
         </div>
       </div>
 
@@ -183,7 +259,7 @@
             <div><b id="pauseIce">0</b><span>глыб льда</span></div>
             <div><b id="pauseStone">0</b><span>камешков</span></div>
             <div><b id="pauseThrows">0</b><span>бросков</span></div>
-            <div><b id="pauseKills">0</b><span>снеговиков</span></div>
+            <div><b id="pauseKills">0</b><span>бойцов</span></div>
           </div>
           <button id="restartBtn" class="ghost">Сбросить и встать на старт</button>
         </div>

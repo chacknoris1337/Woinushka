@@ -11,9 +11,10 @@ import {
   kindRadius,
   kindSpeed,
 } from './snowballKinds.js';
+import { mulberry32 } from '../core/mathutil.js';
 import { PLAY_RADIUS, terrainHeight } from '../world/terrain.js';
 
-const POOL_SIZE = 40;
+const POOL_SIZE = 72;
 const PREVIEW_DOTS = 34;
 
 function makeBallMaterial(scene, kind, index) {
@@ -86,6 +87,7 @@ export class SnowballSystem {
         active: false,
         kind: 'plain',
         faction: 'player',
+        thrower: 'player',
         radius: 0.12,
         charge: 0,
         windup: 0,
@@ -97,10 +99,25 @@ export class SnowballSystem {
       });
     }
 
+    /** Разброс броска из своего генератора: тесты и матчи повторяемы. */
+    this.rng = mulberry32(424242);
     this._buildPreview();
     this._tmp = new Vector3();
     this._tmp2 = new Vector3();
     this._previewPrev = new Vector3();
+  }
+
+  /**
+   * Летящие снежки — ботам, чтобы уворачиваться.
+   * @returns {{position: Vector3, vel: Vector3, faction: string, kind: string}[]}
+   */
+  flyingBalls() {
+    const out = [];
+    for (const slot of this.pool) {
+      if (!slot.active) continue;
+      out.push({ position: slot.mesh.position, vel: slot.vel, faction: slot.faction, kind: slot.kind });
+    }
+    return out;
   }
 
   _buildPreview() {
@@ -137,9 +154,11 @@ export class SnowballSystem {
   /**
    * @param {Vector3} origin точка броска (рукавица)
    * @param {Vector3} direction нормализованное направление
-   * @param {{kind?: string, charge?: number, windup?: number, spread?: number, faction?: string}} opts
+   * @param {{kind?: string, charge?: number, windup?: number, spread?: number,
+   *   faction?: string, thrower?: string|object, damage?: number, radius?: number,
+   *   speed?: number}} opts
    *   charge — плотность кома (размер и урон), windup — замах (скорость),
-   *   faction — чей бросок: свои цели он не задевает.
+   *   faction — команда бросающего (по своим не попадает), thrower — кто именно бросил.
    */
   throwBall(origin, direction, opts = {}) {
     const kind = SNOW_KINDS[opts.kind] ? opts.kind : 'plain';
@@ -156,28 +175,29 @@ export class SnowballSystem {
       }
     }
 
-    const radius = kindRadius(kind, charge);
-    const speed = kindSpeed(kind, windup);
+    const radius = opts.radius ?? kindRadius(kind, charge);
+    const speed = opts.speed ?? kindSpeed(kind, windup);
     const def = SNOW_KINDS[kind];
 
     slot.active = true;
     slot.kind = kind;
     slot.faction = opts.faction || 'player';
+    slot.thrower = opts.thrower || 'player';
     slot.charge = charge;
     slot.windup = windup;
     slot.radius = radius;
-    slot.damage = kindDamage(kind, charge);
+    slot.damage = opts.damage ?? kindDamage(kind, charge);
     slot.blind = def.blind;
     slot.life = 7;
     slot.vel.copyFrom(direction);
     if (spread > 0) {
-      slot.vel.x += (Math.random() - 0.5) * spread;
-      slot.vel.y += (Math.random() - 0.5) * spread * 0.5;
-      slot.vel.z += (Math.random() - 0.5) * spread;
+      slot.vel.x += (this.rng() - 0.5) * spread;
+      slot.vel.y += (this.rng() - 0.5) * spread * 0.5;
+      slot.vel.z += (this.rng() - 0.5) * spread;
       slot.vel.normalize();
     }
     slot.vel.scaleInPlace(speed);
-    slot.spin.set(Math.random() * 9, Math.random() * 9, Math.random() * 9);
+    slot.spin.set(this.rng() * 9, this.rng() * 9, this.rng() * 9);
 
     slot.mesh.material = this.materials[kind];
     slot.mesh.scaling.setAll(radius * 2);
@@ -228,7 +248,8 @@ export class SnowballSystem {
           const dz = pos.z - col.z;
           const reach = col.radius + slot.radius;
           if (dx * dx + dy * dy + dz * dz <= reach * reach) {
-            impact = { type: col.kind === 'actor' ? 'actor' : 'slab', collider: col };
+            const type = col.kind === 'actor' ? 'actor' : col.kind === 'brick' ? 'brick' : 'slab';
+            impact = { type, collider: col };
             break;
           }
         }
@@ -296,6 +317,10 @@ export class SnowballSystem {
     } else if (impact.type === 'obstacle') {
       this.fx.burst(pos, Math.round(def.burst * 0.8), false);
       this.sfx.splat(slot.radius * 1.4);
+    } else if (impact.type === 'brick') {
+      this.fx.burst(pos, Math.round(def.burst * 1.1), false);
+      this.fx.debrisBurst(pos, 4, 2.4);
+      this.sfx.splat(slot.radius * 1.4);
     } else if (impact.type === 'slab') {
       this.fx.burst(pos, Math.round(def.burst * 1.2), false);
       this.fx.debrisBurst(pos, 5, 3);
@@ -311,12 +336,17 @@ export class SnowballSystem {
       position: pos.clone(),
       collider: impact.collider || null,
       actor: impact.collider ? impact.collider.actor || null : null,
+      target: impact.collider ? impact.collider.target || null : null,
+      thrower: slot.thrower,
       faction: slot.faction,
       kind,
       charge: slot.charge,
       windup: slot.windup,
       damage: slot.damage,
       blind: slot.blind,
+      zone: impact.collider?.zone || 'body',
+      radius: slot.radius,
+      velocity: slot.vel.clone(),
     });
   }
 

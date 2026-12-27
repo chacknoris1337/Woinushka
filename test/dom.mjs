@@ -20,7 +20,8 @@ function check(name, ok, detail = '') {
 }
 
 // Element ids referenced by src/main.js
-const mainIds = ['game', 'menu', 'pause', 'loading', 'startBtn', 'resumeBtn', 'restartBtn', 'hud'];
+const mainIds = ['game', 'menu', 'pause', 'loading', 'startBtn', 'resumeBtn', 'restartBtn', 'hud',
+  'rosterNote'];
 for (const id of mainIds) {
   check(`#${id} exists`, !!document.getElementById(id));
 }
@@ -44,6 +45,13 @@ const hudIds = [
   'tallyStone',
   'tallyLoose',
   'tallyKills',
+  'teams',
+  'allyAlive',
+  'allyTotal',
+  'allyScore',
+  'enemyAlive',
+  'enemyTotal',
+  'enemyScore',
   'hpPanel',
   'hpFill',
   'hpValue',
@@ -81,7 +89,7 @@ check('menu explains packing snow', /F/.test(document.getElementById('menu').tex
 check('menu mentions the windup throw', /замах/i.test(document.getElementById('menu').textContent));
 check('menu mentions the kick', /пинок|пни/i.test(document.getElementById('menu').textContent));
 check('menu mentions the summon key', /<kbd>B<\/kbd>/.test(document.getElementById('menu').innerHTML));
-check('page carries a build stamp', /сборка\s*10/i.test(document.body.textContent));
+check('page carries a build stamp', /сборка\s*17/i.test(document.body.textContent));
 check('stale page warning exists', !!document.getElementById('staleBanner')
   && !!document.getElementById('reloadBtn'));
 check('bot intro banner exists', !!document.getElementById('botIntro'));
@@ -89,8 +97,128 @@ check('stale warning starts hidden',
   document.getElementById('staleBanner').classList.contains('hidden'));
 check('bot marker starts hidden', document.getElementById('botMarker').classList.contains('hidden'));
 check('error banner starts hidden', document.getElementById('errorBanner').classList.contains('hidden'));
-check('menu introduces the test bot', /снеговик-боец/i.test(document.getElementById('menu').textContent));
+check('menu says the bots are people', /бойц/i.test(
+  document.getElementById('menu').textContent)
+  && !/снеговик/i.test(document.getElementById('menu').textContent));
+check('menu explains the body check', /таран/i.test(document.getElementById('menu').textContent));
+check('menu mentions dodging', /уворачива|уходят\s+в\s+сторону/i.test(
+  document.getElementById('menu').textContent));
+check('menu promises a flat field', /ровное поле|поле ровное/i.test(
+  document.getElementById('menu').textContent));
+check('menu shows the roster line', !!document.getElementById('rosterNote'));
+check('menu introduces the teams', /9 своих|девять своих/i.test(
+  document.getElementById('menu').textContent));
 check('menu warns about ice damage', /ледяной/i.test(document.getElementById('menu').textContent));
+
+
+// ---------------------------------------------------------------------------
+// Главное меню: свой боец в центре, скины и классы слева, старт снизу.
+const { Menu } = await import('../src/ui/menu.js');
+const { CLASS_IDS, classDef } = await import('../src/gameplay/classes.js');
+const { SKINS } = await import('../src/gameplay/skins.js');
+
+const menuIds = ['skinsBtn', 'classesBtn', 'skinsScreen', 'classesScreen', 'skinList', 'classList',
+  'classBadge', 'skinBtnNote', 'classBtnNote', 'helpBtn', 'menuHelp', 'skinsBack', 'classesBack',
+  'classTag', 'snowMax', 'toolHint'];
+for (const id of menuIds) {
+  check(`#${id} exists`, !!document.getElementById(id));
+}
+
+const menuEl = document.getElementById('menu');
+const skinsScreen = document.getElementById('skinsScreen');
+const classesScreen = document.getElementById('classesScreen');
+const skinsBtn = document.getElementById('skinsBtn');
+const classesBtn = document.getElementById('classesBtn');
+const startBtn = document.getElementById('startBtn');
+const centerBlock = menuEl.querySelector('.menu-center');
+
+check('menu keeps the class and skin buttons on the left', Boolean(skinsBtn && classesBtn));
+check('menu shows the player in the middle', Boolean(centerBlock));
+check('start button goes after the character',
+  Boolean(centerBlock.compareDocumentPosition(startBtn) & Node.DOCUMENT_POSITION_FOLLOWING));
+check('skins screen starts closed', skinsScreen.classList.contains('hidden'));
+check('classes screen starts closed', classesScreen.classList.contains('hidden'));
+check('help starts folded', document.getElementById('menuHelp').classList.contains('hidden'));
+
+let started = null;
+let changes = 0;
+const menu = new Menu({
+  onStart: (selection) => { started = selection; },
+  onChange: () => { changes += 1; },
+});
+
+skinsBtn.click();
+check('skins button opens the skins screen', !skinsScreen.classList.contains('hidden')
+  && classesScreen.classList.contains('hidden'));
+check('every skin has a card',
+  document.querySelectorAll('#skinList .skin-card').length === SKINS.length,
+  `${document.querySelectorAll('#skinList .skin-card').length} карточек`);
+check('skin card shows four colours',
+  document.querySelectorAll('#skinList .skin-card .skin-swatch i').length === SKINS.length * 4);
+check('skin list is styled for the screen', !!menuEl.querySelector('.menu-screen'));
+
+classesBtn.click();
+check('classes button opens the classes screen', !classesScreen.classList.contains('hidden')
+  && skinsScreen.classList.contains('hidden'));
+check('every class has a card',
+  document.querySelectorAll('#classList .class-card').length === CLASS_IDS.length,
+  `${document.querySelectorAll('#classList .class-card').length} классов`);
+check('class cards spell out the perks',
+  document.querySelectorAll('#classList .class-card li').length >= CLASS_IDS.length * 3);
+check('support card says it does not throw',
+  /не бросает/i.test(document.querySelector('#classList .class-card[data-class="support"]').textContent));
+check('every class card has a 3D thumbnail slot',
+  document.querySelectorAll('#classList .class-card .class-thumb').length === CLASS_IDS.length);
+check('class descriptions are short',
+  CLASS_IDS.every((id) => classDef(id).text.length <= 90),
+  `до ${Math.max(...CLASS_IDS.map((id) => classDef(id).text.length))} символов`);
+check('every class has three perks at most',
+  CLASS_IDS.every((id) => classDef(id).perks.length <= 3));
+check('knight card mentions the sled shield',
+  /ледянк/i.test(document.querySelector('#classList .class-card[data-class="knight"]').textContent));
+
+const knightCard = document.querySelector('#classList .class-card[data-class="knight"]');
+knightCard.click();
+check('class card selects the class', menu.classId === 'knight' && knightCard.classList.contains('on'));
+check('class note follows the choice',
+  document.getElementById('classBtnNote').textContent === classDef('knight').name,
+  document.getElementById('classBtnNote').textContent);
+check('class badge explains the chosen class',
+  /ледянк/i.test(document.getElementById('classBadge').textContent));
+check('choice is reported to the game', changes >= 1);
+
+const pineCard = document.querySelector('#skinList .skin-card[data-skin="pine"]');
+pineCard.click();
+check('skin card selects the skin', menu.skinId === 'pine' && pineCard.classList.contains('on'));
+check('skin note follows the choice',
+  document.getElementById('skinBtnNote').textContent === 'Хвойный',
+  document.getElementById('skinBtnNote').textContent);
+check('skin choice is stored', dom.window.localStorage.getItem('woinushka.skin') === 'pine');
+check('class choice is stored', dom.window.localStorage.getItem('woinushka.class') === 'knight');
+
+menu.start();
+check('start reports the choice', started && started.classId === 'knight' && started.skinId === 'pine',
+  JSON.stringify(started));
+check('start closes the screens', skinsScreen.classList.contains('hidden')
+  && classesScreen.classList.contains('hidden'));
+
+document.getElementById('helpBtn').click();
+check('help button unfolds the instructions', !document.getElementById('menuHelp').classList.contains('hidden'));
+
+menu.setThumbnails({ damager: 'data:image/png;base64,AAA', support: 'data:image/png;base64,BBB' });
+const thumbCard = document.querySelector('#classList .class-card[data-class="damager"]');
+check('class card takes the 3D thumbnail',
+  thumbCard.classList.contains('has-thumb')
+  && thumbCard.querySelector('.class-thumb').style.backgroundImage.includes('data:image/png'),
+  thumbCard.querySelector('.class-thumb').style.backgroundImage.slice(0, 40));
+
+menu.setClass('defender');
+menu.setSkin('blue');
+check('class can change from code', menu.classId === 'defender' && menu.def.maxSnow === 180);
+
+const reopened = new Menu();
+check('menu remembers the choice', reopened.classId === 'defender' && reopened.skinId === 'blue',
+  `${reopened.classId} / ${reopened.skinId}`);
 
 const { Hud } = await import('../src/ui/hud.js');
 const { Input } = await import('../src/core/input.js');
@@ -98,6 +226,16 @@ const { SNOW_KINDS, packLabel } = await import('../src/gameplay/snowballKinds.js
 
 const hud = new Hud();
 hud.show();
+hud.setClass(classDef('defender'), SKINS[0]);
+check('hud snow max follows the class', document.getElementById('snowMax').textContent === '180',
+  document.getElementById('snowMax').textContent);
+check('hud names the class', document.getElementById('classTag').textContent === 'защитник',
+  document.getElementById('classTag').textContent);
+check('hud hints the class tool', /ком/i.test(document.getElementById('toolHint').textContent),
+  document.getElementById('toolHint').textContent);
+hud.setClass(classDef('knight'), SKINS[0]);
+check('hud hint follows the class tool', /ледянк/i.test(document.getElementById('toolHint').textContent),
+  document.getElementById('toolHint').textContent);
 check('hud.show reveals the HUD', !hud.root.classList.contains('hidden'));
 hud.hide();
 check('hud.hide hides the HUD', hud.root.classList.contains('hidden'));
@@ -175,6 +313,24 @@ check('tally counts loot', document.getElementById('tallyIce').textContent === '
 check('tally counts knocked-down snowmen',
   document.getElementById('tallyKills').textContent === '4');
 
+// Табло команд.
+hud.setTeams({ ally: { alive: 7, total: 10, score: 3 }, enemy: { alive: 4, total: 10, score: 1 } });
+check('team board shows both sides',
+  document.getElementById('allyAlive').textContent === '7'
+  && document.getElementById('allyTotal').textContent === '10'
+  && document.getElementById('enemyAlive').textContent === '4'
+  && document.getElementById('enemyTotal').textContent === '10',
+  document.getElementById('teams').textContent.replace(/\s+/g, ' ').trim());
+check('team board shows the score',
+  document.getElementById('allyScore').textContent === '3'
+  && document.getElementById('enemyScore').textContent === '1');
+hud.setTeams({ ally: { alive: 0, total: 10, score: 3 }, enemy: { alive: 0, total: 10, score: 3 } });
+check('empty teams are flagged',
+  document.getElementById('teams').classList.contains('ally-empty')
+  && document.getElementById('teams').classList.contains('enemy-empty'));
+hud.setTeams({ ally: { alive: 10, total: 10, score: 0 }, enemy: { alive: 10, total: 10, score: 0 } });
+check('board clears the empty state', !document.getElementById('teams').classList.contains('ally-empty'));
+
 // Здоровье игрока.
 hud.setHealth({ hp: 100, max: 100 });
 check('full health bar is green and full',
@@ -191,7 +347,7 @@ check('zero health shows the downed panel', hud.hpPanel.classList.contains('down
 hud.setTarget(null);
 check('target panel hides without a target', hud.targetEl.classList.contains('hidden'));
 hud.setTarget({
-  name: 'Снеговик-боец',
+  name: 'Боец-1',
   hp: 62,
   max: 100,
   fraction: 0.62,
@@ -205,13 +361,13 @@ hud.setTarget({
 check('target direction points straight ahead',
   hud.targetDir.textContent.includes('прямо'), hud.targetDir.textContent);
 check('target panel shows the snowman', !hud.targetEl.classList.contains('hidden')
-  && hud.targetName.textContent === 'Снеговик-боец'
+  && hud.targetName.textContent === 'Боец-1'
   && hud.targetHp.textContent === '62'
   && hud.targetDist.textContent === '13 м'
   && hud.targetNote.textContent === 'лепит снежок',
   `${hud.targetHp.textContent} HP · ${hud.targetDist.textContent}`);
 hud.setTarget({
-  name: 'Снеговик-боец',
+  name: 'Боец-1',
   hp: 0,
   max: 100,
   fraction: 0,
@@ -225,7 +381,7 @@ check('dead snowman shows the respawn timer',
   hud.targetNote.textContent);
 
 hud.setTarget({
-  name: 'Снеговик-боец',
+  name: 'Боец-1',
   hp: 88,
   max: 100,
   fraction: 0.88,
@@ -241,7 +397,7 @@ check('snowman behind you is flagged and pointed at',
   hud.targetDir.textContent);
 check('snowman on the right is pointed at', (() => {
   hud.setTarget({
-    name: 'Снеговик-боец', hp: 88, max: 100, fraction: 0.88, alive: true,
+    name: 'Боец-1', hp: 88, max: 100, fraction: 0.88, alive: true,
     respawnT: 0, distance: 21, activity: 'нагребает снег', bearing: 1.4, inView: false,
   });
   return hud.targetDir.textContent.includes('справа');

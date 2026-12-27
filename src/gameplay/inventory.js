@@ -10,7 +10,9 @@ import {
 } from './snowballKinds.js';
 
 export class SnowInventory {
-  constructor() {
+  constructor(options = {}) {
+    /** Сколько снега влезает в руки: у защитника ведро, у остальных горсть. */
+    this.max = options.maxSnow ?? MAX_SNOW;
     this.snow = 0;
     /** 'ice' | 'stone' | null */
     this.item = null;
@@ -38,7 +40,7 @@ export class SnowInventory {
 
   /** 0..1 — насколько руки отягощены снегом. */
   get load() {
-    return this.snow / MAX_SNOW;
+    return this.snow / Math.max(1, this.max);
   }
 
   get heavy() {
@@ -69,13 +71,20 @@ export class SnowInventory {
   }
 
   addSnow(amount) {
-    const added = Math.max(0, Math.min(MAX_SNOW - this.snow, amount));
+    const added = Math.max(0, Math.min(this.max - this.snow, amount));
     this.snow += added;
     return added;
   }
 
   get full() {
-    return this.snow >= MAX_SNOW - 0.001;
+    return this.snow >= this.max - 0.001;
+  }
+
+  /** Сменить ёмкость (класс поменяли в меню): лишний снег высыпается. */
+  setCapacity(maxSnow) {
+    if (!maxSnow || maxSnow <= 0) return;
+    this.max = maxSnow;
+    if (this.snow > this.max) this.snow = this.max;
   }
 
   setItem(kind) {

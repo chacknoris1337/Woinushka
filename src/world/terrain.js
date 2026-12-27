@@ -60,17 +60,19 @@ export function raycastTerrain(origin, direction, maxDist = 120, step = 0.65) {
 export function terrainHeight(x, z) {
   const dist = Math.hypot(x, z);
 
-  let h = (fbm(x * 0.0072 + 13.1, z * 0.0072 - 7.7, 4) - 0.5) * 17;
-  h += (fbm(x * 0.021 - 4.4, z * 0.021 + 9.3, 3) - 0.5) * 3.6;
-  h += (noise2(x * 0.11, z * 0.11) - 0.5) * 0.5;
+  // Плоское поле: пологие волны вместо холмов — бой 10 на 10 должен быть виден
+  // от старта до горизонта, а не прятаться за гребнями.
+  let h = (fbm(x * 0.0072 + 13.1, z * 0.0072 - 7.7, 4) - 0.5) * 6.4;
+  h += (fbm(x * 0.021 - 4.4, z * 0.021 + 9.3, 3) - 0.5) * 1.6;
+  h += (noise2(x * 0.11, z * 0.11) - 0.5) * 0.45;
 
-  // Bowl: soft rim of mountains keeps everyone on the map.
-  const rim = smoothstep(0.58, 1.0, clamp(dist / WORLD_HALF, 0, 1));
-  h += rim * rim * 54;
+  // Bowl: soft rim of mountains keeps everyone on the map (далеко за полем боя).
+  const rim = smoothstep(0.72, 1.0, clamp(dist / WORLD_HALF, 0, 1));
+  h += rim * rim * 44;
 
-  // Flat arena around the spawn so the first steps feel good.
-  const flat = 1 - smoothstep(26, 62, dist);
-  h = h * (1 - flat) + -1.0 * flat;
+  // Ровная площадка вокруг старта: первые шаги и первые снежки — по глади.
+  const flat = 1 - smoothstep(34, 84, dist);
+  h = h * (1 - flat) + -0.6 * flat;
 
   return h;
 }

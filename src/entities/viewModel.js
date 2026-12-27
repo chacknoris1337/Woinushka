@@ -1,11 +1,14 @@
 import {
   Color3,
+  Color4,
   MeshBuilder,
   Quaternion,
   StandardMaterial,
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
+// Грани кристаллов: рендер рёбер тоже подключается отдельным модулем.
+import '@babylonjs/core/Rendering/edgesRenderer.js';
 import { clamp, damp, lerp } from '../core/mathutil.js';
 import { SNOW_KINDS } from '../gameplay/snowballKinds.js';
 
@@ -53,6 +56,9 @@ export class ViewModel {
       ice: handMaterial(scene, 'vmIce', '#b6e2ff', 0.75, 0.32),
       stone: handMaterial(scene, 'vmStone', '#7d848c', 0.35, 0.12),
     };
+
+    /** Скин: куртка на рукавах, рукавицы и манжеты. */
+    this.skin = null;
 
     this.ballMaterials = {
       plain: handMaterial(scene, 'vmBallPlain', SNOW_KINDS.plain.color, 0.45, 0.2),
@@ -128,13 +134,14 @@ export class ViewModel {
   _buildPile() {
     const pile = new TransformNode('vmPile', this.scene);
     pile.parent = this.root;
+    // Куча снега в руках: компактная и низкая — обзор боя она не закрывает.
     const blobs = [
-      [0, 0, 0, 0.22],
-      [0.1, 0.04, 0.02, 0.17],
-      [-0.11, 0.02, 0.01, 0.16],
-      [0.02, 0.11, -0.01, 0.15],
-      [-0.03, -0.03, 0.08, 0.14],
-      [0.08, -0.02, -0.07, 0.13],
+      [0, 0, 0, 0.098],
+      [0.072, 0.026, 0.02, 0.078],
+      [-0.078, 0.014, 0.01, 0.074],
+      [0.012, 0.052, -0.01, 0.068],
+      [-0.02, -0.028, 0.05, 0.062],
+      [0.056, -0.02, -0.045, 0.058],
     ];
     for (const [x, y, z, d] of blobs) {
       const blob = MeshBuilder.CreateSphere('vmPileBlob', { diameter: d * 2, segments: 8 }, this.scene);
@@ -144,7 +151,7 @@ export class ViewModel {
       blob.parent = pile;
       this._register(blob);
     }
-    pile.position.set(0, -0.22, 0.5);
+    pile.position.set(0, -0.26, 0.6);
     this.pile = pile;
     pile.setEnabled(false);
   }
@@ -163,31 +170,99 @@ export class ViewModel {
     this.ballMesh = ball;
   }
 
+  /**
+   * Предметы в левой руке: осколок льда и камешек.
+   * Крупно, с гранями и бликом — видно, что именно несёшь и чем облепишь снежок.
+   */
   _buildItems() {
-    const ice = MeshBuilder.CreateIcoSphere(
-      'vmIceShard',
-      { radius: 0.5, subdivisions: 0, flat: true },
-      this.scene,
-    );
-    ice.scaling.set(0.075, 0.115, 0.075);
-    ice.material = this._materials.ice;
+    const scene = this.scene;
+
+    const ice = new TransformNode('vmIceItem', scene);
     ice.parent = this.leftHand;
-    ice.position.set(0, 0.055, 0.06);
-    ice.rotation.set(0.3, 0.5, 0.2);
-    this._register(ice);
+    ice.position.set(0, 0.05, 0.05);
+    ice.rotation.set(0.24, 0.5, 0.16);
+
+    const shardMat = new StandardMaterial('vmShardMat', scene);
+    shardMat.diffuseColor = new Color3(0.72, 0.9, 1);
+    shardMat.emissiveColor = new Color3(0.3, 0.58, 0.82);
+    shardMat.specularColor = new Color3(1, 1, 1);
+    shardMat.specularPower = 180;
+    shardMat.alpha = 0.94;
+    this.shardMaterial = shardMat;
+
+    // Три грани: центральный кристалл и два осколка помельче.
+    const crystal = (name, height, bottom, x, y, z, rx, rz) => {
+      const mesh = MeshBuilder.CreateCylinder(
+        name,
+        { height, diameterTop: 0.012, diameterBottom: bottom, tessellation: 6 },
+        scene,
+      );
+      mesh.material = shardMat;
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, 0, rz);
+      try {
+        mesh.enableEdgesRendering(0.999);
+        mesh.edgesWidth = 2.2;
+        mesh.edgesColor = new Color4(0.8, 0.95, 1, 0.9);
+      } catch {
+        /* грани — украшение */
+      }
+      mesh.parent = ice;
+      this._register(mesh);
+      return mesh;
+    };
+    crystal('vmIceShard', 0.19, 0.075, 0, 0.02, 0, 0.1, 0.06);
+    crystal('vmIceShardSmall', 0.12, 0.05, 0.06, -0.01, 0.03, 0.2, -0.5);
+    crystal('vmIceShardTiny', 0.09, 0.04, -0.055, -0.02, 0.01, -0.15, 0.55);
+
+    // Морозная крошка на гранях: маленькие блёстки.
+    for (let i = 0; i < 4; i++) {
+      const spark = MeshBuilder.CreateSphere(
+        `vmIceSpark${i}`,
+        { diameter: 0.016, segments: 4 },
+        scene,
+      );
+      spark.material = this._materials.snow;
+      spark.position.set(
+        Math.cos(i * 1.9) * 0.05,
+        0.02 + i * 0.035,
+        Math.sin(i * 2.4) * 0.05,
+      );
+      spark.parent = ice;
+      this._register(spark);
+    }
     ice.setEnabled(false);
     this.iceShard = ice;
 
-    const stone = MeshBuilder.CreateIcoSphere(
-      'vmPebble',
-      { radius: 0.5, subdivisions: 1, flat: true },
-      this.scene,
-    );
-    stone.scaling.set(0.085, 0.07, 0.09);
-    stone.material = this._materials.stone;
+    const stone = new TransformNode('vmStoneItem', scene);
     stone.parent = this.leftHand;
-    stone.position.set(0, 0.05, 0.06);
-    this._register(stone);
+    stone.position.set(0, 0.06, 0.05);
+    stone.rotation.set(0.3, 0.4, 0.12);
+
+    const rock = MeshBuilder.CreateIcoSphere(
+      'vmPebble',
+      { radius: 1, subdivisions: 1, flat: true },
+      scene,
+    );
+    rock.scaling.set(0.105, 0.088, 0.112);
+    rock.material = this._materials.stone;
+    rock.parent = stone;
+    this._register(rock);
+
+    // Снежная шапка на камешке: сразу понятно, что это за предмет.
+    const cap = MeshBuilder.CreateSphere('vmPebbleCap', { diameter: 0.2, segments: 8 }, scene);
+    cap.scaling.set(1, 0.45, 1);
+    cap.position.set(0, 0.06, 0);
+    cap.material = this._materials.snow;
+    cap.parent = stone;
+    this._register(cap);
+
+    const glint = MeshBuilder.CreateSphere('vmPebbleGlint', { diameter: 0.026, segments: 4 }, scene);
+    glint.material = this._materials.ice;
+    glint.position.set(0.05, 0.03, 0.05);
+    glint.parent = stone;
+    this._register(glint);
+
     stone.setEnabled(false);
     this.pebble = stone;
   }
@@ -222,6 +297,20 @@ export class ViewModel {
     // Nudge it forward so the snowball clears the mittens.
     if (forward) out.addInPlace(forward.scale(0.1));
     return out;
+  }
+
+  /** Сменить скин: рукава под куртку, рукавицы и манжеты — по расцветке. */
+  setSkin(skin) {
+    if (!skin) return;
+    this.skin = skin;
+    const apply = (mat, hex, emissive) => {
+      if (!mat || !hex) return;
+      mat.diffuseColor = Color3.FromHexString(hex);
+      mat.emissiveColor = Color3.FromHexString(hex).scale(emissive);
+    };
+    apply(this._materials.sleeve, skin.jacket, 0.2);
+    apply(this._materials.glove, skin.mitt, 0.24);
+    apply(this._materials.cuff, skin.accent, 0.2);
   }
 
   update(dt) {
@@ -266,6 +355,13 @@ export class ViewModel {
       rx = 0.19 * spread;
       ry = -0.4 - s * 0.045;
       rz = 0.44 - Math.cos(this.time * 10) * 0.03;
+    }
+
+    // В руке предмет — левая рука поднимает его к центру взгляда.
+    if (this.item && !packing && !scooping && windup === 0) {
+      lx = lerp(lx, -0.11 * spread, 0.7);
+      ly = lerp(ly, -0.19, 0.55);
+      lz = lerp(lz, 0.4, 0.4);
     }
 
     // Замах: правая рука уходит за плечо, левая вытягивается вперёд.
@@ -321,9 +417,14 @@ export class ViewModel {
     const pileVisible = load > 0.02 && !packing && !hasBall && windup === 0;
     this.pile.setEnabled(pileVisible);
     if (pileVisible) {
-      const size = 0.55 + 0.85 * Math.sqrt(load);
+      const size = 0.45 + 0.45 * Math.sqrt(load);
       this.pile.scaling.setAll(size);
-      this.pile.position.set((lx + rx) * 0.5, (ly + ry) * 0.5 + 0.1, (lz + rz) * 0.5 + 0.04);
+      // Ниже и дальше от глаз: снег лежит в руках у нижней кромки экрана.
+      this.pile.position.set(
+        (lx + rx) * 0.5,
+        (ly + ry) * 0.5 - 0.1,
+        (lz + rz) * 0.5 + 0.16,
+      );
       this.pile.rotation.y += dt * 0.25;
     }
 
@@ -333,7 +434,7 @@ export class ViewModel {
     if (showBall) {
       const density = packing ? this.charge : this.ball.pack;
       const ballKind = packing ? this.kind : this.ball.kind;
-      const radius = 0.055 + 0.085 * density;
+      const radius = 0.05 + 0.075 * density;
       this.ballMesh.scaling.setAll(radius * 2);
       this.ballMesh.material = this.ballMaterials[ballKind] || this.ballMaterials.plain;
       const bias = windup * 0.7;
@@ -346,9 +447,20 @@ export class ViewModel {
       this.ballMesh.rotation.x += dt * (0.6 - windup * 0.4);
     }
 
-    // Left-hand item.
+    // Предмет в левой руке: чуть вращается и светится, чтобы его замечали.
     this.iceShard.setEnabled(this.item === 'ice');
     this.pebble.setEnabled(this.item === 'stone');
-    if (this.item === 'ice') this.iceShard.rotation.y += dt * 0.9;
+    if (this.item === 'ice') {
+      this.iceShard.rotation.y += dt * 0.9;
+      this.iceShard.position.y = 0.05 + Math.sin(this.time * 2.6) * 0.008;
+      const pulse = 0.28 + Math.sin(this.time * 3.4) * 0.1;
+      if (this.shardMaterial) {
+        this.shardMaterial.emissiveColor.set(0.34 + pulse * 0.2, 0.58, 0.82);
+      }
+    }
+    if (this.item === 'stone') {
+      this.pebble.rotation.y += dt * 0.35;
+      this.pebble.position.y = 0.06 + Math.sin(this.time * 2.2) * 0.006;
+    }
   }
 }

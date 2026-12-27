@@ -12,8 +12,29 @@ export const KICK_DAMAGE = 1;
 export const KICK_ARC = 0.35;
 
 /** Здоровье игрока и бота. */
-export const PLAYER_MAX_HP = 100;
-export const BOT_MAX_HP = 100;
+export const PLAYER_MAX_HP = 130;
+export const BOT_MAX_HP = 120;
+
+/**
+ * Куда попал — столько и снял. Голова в прицеле стоит дороже корпуса,
+ * а по ногам снежок бьёт вполсилы: целиться стоит.
+ */
+export const ZONE_MULT = {
+  head: 1.6,
+  body: 1,
+  legs: 0.7,
+};
+/** Подписи зон для всплывающих цифр. */
+export const ZONE_LABEL = {
+  head: 'в голову',
+  body: '',
+  legs: 'по ногам',
+};
+
+/** Множитель урона по зоне попадания (неизвестная зона — корпус). */
+export function zoneMul(zone) {
+  return ZONE_MULT[zone] ?? ZONE_MULT.body;
+}
 
 /** Игрок восстанавливается, если по нему не попадали. */
 export const PLAYER_REGEN_DELAY = 5.5;
@@ -22,6 +43,20 @@ export const PLAYER_REGEN_RATE = 16;
 export const PLAYER_DOWN_TIME = 2.2;
 /** Сколько бот рассыпается до возрождения. */
 export const BOT_RESPAWN = 4;
+
+/**
+ * Таран корпусом: если сближаться быстрее KNOCK_SPEED, тот, кто медленнее,
+ * падает. При почти равных скоростях падают оба.
+ */
+export const KNOCK_SPEED = 7.2;
+/** Сколько сбитый лежит и не может ни ходить, ни бросать. */
+export const KNOCK_TIME = 1.35;
+/** Сколько спотыкается тот, кто сбил, если силы были равны. */
+export const KNOCK_STUMBLE = 0.7;
+/** Пауза, чтобы не сбивали каждые полсекунды. */
+export const KNOCK_COOLDOWN = 2.2;
+/** Расстояние, на котором два тела считаются столкнувшимися. */
+export const BODY_REACH = 0.95;
 
 /** Снежок без урона (горсть) всё равно ослепляет. */
 export const BLIND_TIME = 1.5;
